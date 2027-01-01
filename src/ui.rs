@@ -20,7 +20,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SetForegroundWindow, SetTimer, SetWindowTextW, ShowWindow, DI_NORMAL, ES_AUTOHSCROLL, HICON,
     IDC_ARROW, IDC_HAND, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_RESTORE, SW_SHOW, WM_CLOSE,
     WM_ERASEBKGND, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_SETFONT, WM_TIMER,
-    WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_MINIMIZEBOX, WS_SYSMENU, WS_TABSTOP,
+    WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_MINIMIZEBOX, WS_SYSMENU,
+    WS_TABSTOP,
 };
 
 const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
@@ -67,21 +68,22 @@ struct Theme {
 
 impl Theme {
     fn from_system(is_light: bool, _sys_accent: COLORREF) -> Self {
-        let accent = rgb(220, 38, 38);
+        // Bảng màu riêng của vnkey-rs đồng bộ với logo xanh cobalt
+        let accent = rgb(37, 99, 235);
         if is_light {
             Self {
-                bg: rgb(245, 246, 248),
+                bg: rgb(244, 246, 250),
                 surface: rgb(255, 255, 255),
-                subtle: rgb(250, 250, 252),
-                track: rgb(238, 240, 244),
-                hover: rgb(233, 236, 242),
-                border: rgb(226, 229, 235),
-                border_strong: rgb(196, 202, 212),
+                subtle: rgb(248, 250, 252),
+                track: rgb(238, 242, 247),
+                hover: rgb(232, 238, 247),
+                border: rgb(224, 230, 239),
+                border_strong: rgb(195, 205, 220),
                 text: rgb(15, 23, 42),
                 text_2: rgb(55, 65, 81),
                 muted: rgb(100, 116, 139),
                 accent,
-                accent_soft: rgb(254, 242, 242),
+                accent_soft: rgb(239, 246, 255),
                 cyan: rgb(14, 165, 233),
                 indigo: rgb(99, 102, 241),
                 amber: rgb(245, 158, 11),
@@ -94,7 +96,7 @@ impl Theme {
                 red: rgb(220, 38, 38),
                 red_soft: rgb(254, 242, 242),
                 red_border: rgb(254, 202, 202),
-                switch_off: rgb(206, 212, 222),
+                switch_off: rgb(203, 213, 225),
                 white: rgb(255, 255, 255),
             }
         } else {
@@ -260,12 +262,12 @@ fn to_wide(s: &str) -> Vec<u16> {
 
 fn tab_bounds(tab: Tab) -> (i32, i32) {
     match tab {
-        Tab::Overview => (18, 136),
-        Tab::Apps => (146, 322),
-        Tab::Macros => (332, 428),
-        Tab::Convert => (438, 558),
-        Tab::Settings => (568, 668),
-        Tab::Guide => (678, 804),
+        Tab::Overview => (18, 154),
+        Tab::Apps => (162, 358),
+        Tab::Macros => (366, 480),
+        Tab::Convert => (488, 626),
+        Tab::Settings => (634, 750),
+        Tab::Guide => (758, 902),
     }
 }
 
@@ -439,7 +441,7 @@ pub unsafe fn create_window(on_snapshot: SnapshotFn, on_action: ActionFn) -> HWN
             0,
             class_name.as_ptr(),
             title.as_ptr(),
-            WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
+            WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN,
             x,
             y,
             outer_w,
@@ -545,6 +547,29 @@ fn hit_test(x: i32, y: i32) -> Option<Action> {
                 .then(|| item.action.clone())
         })
     })
+}
+
+unsafe fn make_icon_font(height: i32) -> *mut core::ffi::c_void {
+    unsafe {
+        // Windows 11 Segoe Fluent Icons (tự fallback về Segoe MDL2 Assets nếu Win10)
+        let name = to_wide("Segoe Fluent Icons");
+        CreateFontW(
+            height,
+            0,
+            0,
+            0,
+            FW_NORMAL as i32,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            CLEARTYPE_QUALITY as u32,
+            0,
+            name.as_ptr(),
+        )
+    }
 }
 
 unsafe fn make_font(height: i32, weight: u32) -> *mut core::ffi::c_void {
@@ -891,10 +916,11 @@ unsafe fn paint(hwnd: HWND) {
         let f_logo = make_font(22, FW_BOLD);
         let f_title = make_font(22, FW_BOLD);
         let f_kpi = make_font(32, FW_BOLD);
-        let f_tab = make_font(16, FW_SEMIBOLD);
+        let f_tab = make_font(15, FW_SEMIBOLD);
         let f_label = make_font(16, FW_SEMIBOLD);
         let f_small = make_font(14, FW_NORMAL);
         let f_btn = make_font(14, FW_SEMIBOLD);
+        let f_icon = make_icon_font(16);
 
         // ─── 1. HEADER BAR (y=0..60) ───
         draw_round_box(mem, 0, 0, WIN_W, 60, 0, th.surface, None);
@@ -1035,34 +1061,50 @@ unsafe fn paint(hwnd: HWND) {
         );
         push_hit(&mut hits, 1008, 12, WIN_W - 18, 48, Action::HideToTray);
 
-        // ─── 2. HORIZONTAL TAB BAR (y=61..104) ───
-        draw_round_box(mem, 0, 61, WIN_W, 104, 0, th.surface, None);
-        draw_line(mem, 0, 104, WIN_W, 104, th.border, 1);
+        // ─── 2. HORIZONTAL TAB BAR WITH ICONS (y=61..106) ───
+        draw_round_box(mem, 0, 61, WIN_W, 106, 0, th.surface, None);
+        draw_line(mem, 0, 106, WIN_W, 106, th.border, 1);
 
         let tabs = [
-            (Tab::Overview, "Tổng quan"),
-            (Tab::Apps, "Ứng dụng & Game"),
-            (Tab::Macros, "Gõ tắt"),
-            (Tab::Convert, "Chuyển mã"),
-            (Tab::Settings, "Cài đặt"),
-            (Tab::Guide, "Hướng dẫn"),
+            (Tab::Overview, "\u{E80F}", "Tổng quan"),
+            (Tab::Apps, "\u{E7FC}", "Ứng dụng & Game"),
+            (Tab::Macros, "\u{E8C8}", "Gõ tắt"),
+            (Tab::Convert, "\u{E8AB}", "Chuyển mã"),
+            (Tab::Settings, "\u{E713}", "Cài đặt"),
+            (Tab::Guide, "\u{E897}", "Hướng dẫn"),
         ];
-        SelectObject(mem, f_tab);
-        for (t, label) in tabs {
+        for (t, icon, label) in tabs {
             let (l, r) = tab_bounds(t);
             let active = tab == t;
             let hov = hover == Some(Action::SelectTab(t));
+            if active || hov {
+                aa_round_rect(
+                    px,
+                    w,
+                    h,
+                    l as f32,
+                    66.0,
+                    r as f32,
+                    98.0,
+                    7.0,
+                    if active { th.accent_soft } else { th.hover },
+                );
+            }
             let col = if active {
-                th.text
-            } else if hov {
                 th.accent
+            } else if hov {
+                th.text
             } else {
                 th.muted
             };
-            draw_text(mem, label, l, 61, r, 102, col, DT_CENTER);
-            push_hit(&mut hits, l, 61, r, 104, Action::SelectTab(t));
+            SelectObject(mem, f_icon);
+            draw_text(mem, icon, l + 10, 66, l + 34, 98, col, DT_CENTER);
+            SelectObject(mem, f_tab);
+            draw_text(mem, label, l + 34, 66, r - 6, 98, if active { th.text } else { col }, DT_LEFT);
+            push_hit(&mut hits, l, 64, r, 104, Action::SelectTab(t));
         }
-        draw_line(mem, tab_l + 6, 103, tab_r - 6, 103, th.accent, 3);
+        let ind_mid = (tab_l + tab_r) as f32 * 0.5;
+        aa_round_rect(px, w, h, ind_mid - 20.0, 102.0, ind_mid + 20.0, 105.0, 1.5, th.accent);
 
         // ─── 3. KPI METRIC STRIP (y=114..228) ───
         draw_round_box(mem, 16, 114, WIN_W - 16, 228, 10, th.surface, Some(th.border));
@@ -1131,9 +1173,20 @@ unsafe fn paint(hwnd: HWND) {
         ];
 
         let col_w = (WIN_W - 32) / 5;
+        let kpi_actions = [
+            Action::ToggleEnabled,
+            Action::SelectTab(Tab::Settings),
+            Action::SelectTab(Tab::Apps),
+            Action::SelectTab(Tab::Macros),
+            Action::SelectTab(Tab::Overview),
+        ];
         for (i, (dot_col, label, val, unit, sub)) in kpis.iter().enumerate() {
             let x0 = 16 + i as i32 * col_w;
             let x1 = x0 + col_w;
+            let act = kpi_actions[i].clone();
+            if hover.as_ref() == Some(&act) {
+                aa_round_rect(px, w, h, (x0 + 4) as f32, 118.0, (x1 - 4) as f32, 224.0, 8.0, th.subtle);
+            }
             if i > 0 {
                 draw_line(mem, x0, 124, x0, 218, th.border, 1);
             }
@@ -1153,6 +1206,7 @@ unsafe fn paint(hwnd: HWND) {
             } else {
                 draw_line(mem, x0 + 16, 223, x1 - 16, 223, *dot_col, 2);
             }
+            push_hit(&mut hits, x0, 114, x1, 228, act);
         }
 
         // ─── 4. MAIN AREA (y=236..654) ───
@@ -1544,7 +1598,7 @@ unsafe fn paint(hwnd: HWND) {
                 SelectObject(mem, f_small);
                 draw_text(
                     mem,
-                    "Phong cách segmented control phẳng kiểu Argus — êm mắt, lưu tức thì",
+                    "Tùy chỉnh trực tiếp — hiệu ứng mượt mà, lưu ngay vào config.toml",
                     34,
                     278,
                     600,
@@ -1722,15 +1776,16 @@ unsafe fn paint(hwnd: HWND) {
             ThemeMode::Dark => "Thủ công: Tối",
         };
         let specs = [
-            ("Engine", "vnkey-rs v0.8.0 (Rust)", th.cyan),
-            ("Giao diện", theme_label, th.accent),
-            ("Phông chữ", "Segoe UI Variable", th.indigo),
-            ("App active", exe_disp, th.amber),
+            ("\u{E950}", "Engine", "vnkey-rs v0.9.0 (Rust)", th.cyan),
+            ("\u{E790}", "Giao diện", theme_label, th.accent),
+            ("\u{E8D2}", "Phông chữ", "Segoe UI Variable", th.indigo),
+            ("\u{E71D}", "App active", exe_disp, th.amber),
         ];
-        for (i, (k, v, dot)) in specs.iter().enumerate() {
+        for (i, (icon, k, v, dot)) in specs.iter().enumerate() {
             let y = 420 + i as i32 * 46;
-            draw_round_box(mem, side_l + 16, y, side_l + 44, y + 28, 6, th.bg, None);
-            aa_dot(px, w, h, (side_l + 30) as f32, (y + 14) as f32, 4.5, *dot);
+            aa_round_rect(px, w, h, (side_l + 16) as f32, y as f32, (side_l + 44) as f32, (y + 28) as f32, 7.0, th.bg);
+            SelectObject(mem, f_icon);
+            draw_text(mem, icon, side_l + 16, y, side_l + 44, y + 28, *dot, DT_CENTER);
             SelectObject(mem, f_small);
             draw_text(mem, k, side_l + 52, y - 4, WIN_W - 28, y + 14, th.muted, DT_LEFT);
             SelectObject(mem, f_btn);
@@ -1758,7 +1813,7 @@ unsafe fn paint(hwnd: HWND) {
         draw_text(
             mem,
             &format!(
-                "v0.8.0   ·   Uptime {}   ·   {} phím   ·   {} dấu   ·   SDF AA + Argus Theme",
+                "v0.9.0   ·   Uptime {}   ·   {} phím   ·   {} dấu   ·   Gõ tiếng Việt gọn nhẹ",
                 format_uptime(snap.uptime_secs),
                 snap.keys_typed,
                 snap.transforms
@@ -1818,6 +1873,7 @@ unsafe fn paint(hwnd: HWND) {
         DeleteObject(f_label);
         DeleteObject(f_small);
         DeleteObject(f_btn);
+        DeleteObject(f_icon);
         SelectObject(mem, old_bmp);
         DeleteObject(bmp);
         DeleteDC(mem);
