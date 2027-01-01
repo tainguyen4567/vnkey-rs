@@ -8,7 +8,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, MAX_PATH, POINT,
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, BOOL, HWND, LPARAM, LRESULT, MAX_PATH, POINT,
     WPARAM,
 };
 use windows_sys::Win32::Graphics::Gdi::{
@@ -41,8 +41,9 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CallNextHookEx, CreateIconIndirect, CreatePopupMenu, CreateWindowExW,
-    DefWindowProcW, DestroyIcon, DestroyMenu, DispatchMessageW, GetCursorPos, GetForegroundWindow,
-    GetMessageW, GetWindowThreadProcessId, LoadCursorW, LoadIconW, PostQuitMessage, RegisterClassW,
+    DefWindowProcW, DestroyIcon, DestroyMenu, DispatchMessageW, EnumWindows, GetCursorPos,
+    GetForegroundWindow, GetMessageW, GetWindowTextLengthW, GetWindowThreadProcessId,
+    IsWindowVisible, LoadCursorW, LoadIconW, PostQuitMessage, RegisterClassW,
     SetForegroundWindow, SetWindowsHookExW, ShowWindow, TrackPopupMenu, TranslateMessage,
     UnhookWindowsHookEx, HC_ACTION, HICON, ICONINFO, IDC_ARROW, KBDLLHOOKSTRUCT, MF_CHECKED,
     MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, SW_HIDE, SW_SHOWNORMAL, TPM_BOTTOMALIGN,
@@ -293,10 +294,53 @@ pub fn run(cfg: Config) {
     }
 }
 
+unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    unsafe {
+        if IsWindowVisible(hwnd) == 0 || GetWindowTextLengthW(hwnd) == 0 {
+            return 1;
+        }
+        if let Some(exe) = foreground_exe_name(hwnd) {
+            if !matches!(
+                exe.as_str(),
+                "vnkey-rs.exe"
+                    | "applicationframehost.exe"
+                    | "textinputhost.exe"
+                    | "shellexperiencehost.exe"
+                    | "searchhost.exe"
+                    | "startmenuexperiencehost.exe"
+            ) {
+                let list = &mut *(lparam as *mut Vec<String>);
+                if !list.contains(&exe) {
+                    list.push(exe);
+                }
+            }
+        }
+        1
+    }
+}
+
+fn list_running_apps() -> Vec<String> {
+    let mut apps: Vec<String> = Vec::new();
+    unsafe {
+        EnumWindows(
+            Some(enum_windows_proc),
+            (&mut apps as *mut Vec<String>) as LPARAM,
+        );
+    }
+    apps.sort();
+    apps.dedup();
+    apps
+}
+
 fn snapshot_ui() -> UiSnapshot {
+    let running_apps = list_running_apps();
     STATE.with(|s| {
         let borrow = s.borrow();
         let st = borrow.as_ref().unwrap();
+        let active_games_running = running_apps
+            .iter()
+            .filter(|exe| st.cfg.app_mode(exe) == AppMode::Game)
+            .count();
         UiSnapshot {
             cfg: st.cfg.clone(),
             effective_enabled: st.effective_enabled,
@@ -310,6 +354,8 @@ fn snapshot_ui() -> UiSnapshot {
             activity: st.activity,
             is_light_theme: st.is_light_theme,
             sys_accent: st.sys_accent,
+            running_apps,
+            active_games_running,
             clipboard_status: st.clipboard_status.clone(),
         }
     })

@@ -64,25 +64,22 @@ struct Theme {
 }
 
 impl Theme {
-    fn from_system(is_light: bool, sys_accent: COLORREF) -> Self {
-        let accent = if sys_accent != 0 {
-            sys_accent
-        } else {
-            rgb(37, 99, 235)
-        };
+    fn from_system(is_light: bool, _sys_accent: COLORREF) -> Self {
+        // Bảng màu chuẩn Argus: nền trung tính sáng, thẻ trắng phẳng, chữ tiêu đề đen đậm, nhấn đỏ crimson
+        let accent = rgb(220, 38, 38);
         if is_light {
             Self {
-                bg: rgb(245, 247, 250),
+                bg: rgb(244, 245, 247),
                 surface: rgb(255, 255, 255),
-                subtle: rgb(249, 250, 252),
-                hover: rgb(238, 242, 248),
-                border: rgb(224, 229, 236),
-                border_strong: rgb(198, 206, 218),
-                text: rgb(17, 24, 39),
-                text_2: rgb(58, 68, 84),
-                muted: rgb(98, 108, 124),
+                subtle: rgb(249, 250, 251),
+                hover: rgb(238, 240, 244),
+                border: rgb(226, 229, 234),
+                border_strong: rgb(199, 204, 212),
+                text: rgb(15, 23, 42),      // đen đậm sắc nét
+                text_2: rgb(51, 65, 85),    // chữ phụ rõ ràng
+                muted: rgb(100, 116, 139),
                 accent,
-                accent_soft: lerp_color(rgb(255, 255, 255), accent, 0.11),
+                accent_soft: rgb(254, 242, 242),
                 cyan: rgb(14, 165, 233),
                 indigo: rgb(99, 102, 241),
                 amber: rgb(245, 158, 11),
@@ -91,11 +88,11 @@ impl Theme {
                 green: rgb(16, 185, 129),
                 green_soft: rgb(220, 252, 231),
                 green_text: rgb(21, 128, 61),
-                rose: rgb(236, 72, 153),
+                rose: rgb(225, 29, 72),
                 red: rgb(220, 38, 38),
                 red_soft: rgb(254, 242, 242),
                 red_border: rgb(254, 202, 202),
-                switch_off: rgb(200, 208, 220),
+                switch_off: rgb(203, 213, 225),
                 white: rgb(255, 255, 255),
             }
         } else {
@@ -142,6 +139,7 @@ pub enum Tab {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppFilter {
+    Running,
     All,
     Game,
     English,
@@ -202,6 +200,8 @@ pub struct UiSnapshot {
     pub activity: [u32; 20],
     pub is_light_theme: bool,
     pub sys_accent: u32,
+    pub running_apps: Vec<String>,
+    pub active_games_running: usize,
     pub clipboard_status: Option<String>,
 }
 
@@ -236,7 +236,7 @@ thread_local! {
     static ON_SNAPSHOT: Cell<Option<SnapshotFn>> = const { Cell::new(None) };
     static ON_ACTION: Cell<Option<ActionFn>> = const { Cell::new(None) };
     static ACTIVE_TAB: Cell<Tab> = const { Cell::new(Tab::Overview) };
-    static APP_FILTER: Cell<AppFilter> = const { Cell::new(AppFilter::All) };
+    static APP_FILTER: Cell<AppFilter> = const { Cell::new(AppFilter::Running) };
     static APPS_PAGE: Cell<usize> = const { Cell::new(0) };
     static MACROS_PAGE: Cell<usize> = const { Cell::new(0) };
     static HOVER_ACTION: RefCell<Option<Action>> = const { RefCell::new(None) };
@@ -678,14 +678,14 @@ unsafe fn paint(hwnd: HWND) {
         FillRect(mem, &client, bg);
         DeleteObject(bg);
 
-        // Typography lớn hơn, rõ nét kiểu Argus
+        // Typography lớn, tiêu đề đen đậm sắc nét kiểu Argus
         let f_logo = make_font(22, FW_BOLD);
-        let f_title = make_font(21, FW_SEMIBOLD);
-        let f_kpi = make_font(32, FW_SEMIBOLD);
-        let f_tab = make_font(16, FW_MEDIUM);
-        let f_label = make_font(17, FW_MEDIUM);
+        let f_title = make_font(22, FW_BOLD);
+        let f_kpi = make_font(32, FW_BOLD);
+        let f_tab = make_font(16, FW_SEMIBOLD);
+        let f_label = make_font(16, FW_SEMIBOLD);
         let f_small = make_font(14, FW_NORMAL);
-        let f_btn = make_font(15, FW_MEDIUM);
+        let f_btn = make_font(14, FW_SEMIBOLD);
 
         // ─── 1. HEADER BAR (y=0..60) ───
         draw_round_box(mem, 0, 0, WIN_W, 60, 0, th.surface, None);
@@ -813,8 +813,8 @@ unsafe fn paint(hwnd: HWND) {
         }
         draw_line(mem, tab_l + 6, 103, tab_r - 6, 103, th.accent, 3);
 
-        // ─── 3. KPI METRIC STRIP (y=116..210) ───
-        draw_round_box(mem, 16, 116, WIN_W - 16, 210, 10, th.surface, Some(th.border));
+        // ─── 3. KPI METRIC STRIP (y=114..228, tách riêng vùng sparkline tránh đè chữ!) ───
+        draw_round_box(mem, 16, 114, WIN_W - 16, 228, 10, th.surface, Some(th.border));
         let method_name = match snap.cfg.input_method {
             InputMethod::Telex => "Telex",
             InputMethod::SimpleTelex => "S.Telex",
@@ -833,7 +833,7 @@ unsafe fn paint(hwnd: HWND) {
                 }
                 .to_string(),
                 if snap.effective_enabled {
-                    "Hoạt động tốt"
+                    "Đang hoạt động"
                 } else {
                     "Đang tạm dừng"
                 }
@@ -858,14 +858,10 @@ unsafe fn paint(hwnd: HWND) {
             ),
             (
                 th.amber,
-                "Game Mode",
-                format!("{}", snap.cfg.game_apps.len()),
-                "game".to_string(),
-                if snap.current_mode == AppMode::Game {
-                    "Đang trong game!".to_string()
-                } else {
-                    format!("Delay {}ms · Đa game", snap.cfg.game_delay_ms)
-                },
+                "Game đang chạy",
+                format!("{}", snap.active_games_running),
+                "đang mở".to_string(),
+                format!("{} game đã cấu hình", snap.cfg.game_apps.len()),
             ),
             (
                 th.green,
@@ -888,43 +884,44 @@ unsafe fn paint(hwnd: HWND) {
             let x0 = 16 + i as i32 * col_w;
             let x1 = x0 + col_w;
             if i > 0 {
-                draw_line(mem, x0, 126, x0, 200, th.border, 1);
+                draw_line(mem, x0, 124, x0, 218, th.border, 1);
             }
-            draw_dot(mem, x0 + 20, 136, *dot_col);
+            draw_dot(mem, x0 + 20, 134, *dot_col);
             SelectObject(mem, f_small);
-            draw_text(mem, label, x0 + 32, 124, x1 - 12, 146, th.muted, DT_LEFT);
+            draw_text(mem, label, x0 + 32, 122, x1 - 12, 144, th.muted, DT_LEFT);
 
             SelectObject(mem, f_kpi);
             let vw = measure_width(mem, val);
-            draw_text(mem, val, x0 + 16, 146, x0 + 16 + vw + 8, 182, th.text, DT_LEFT);
+            draw_text(mem, val, x0 + 16, 144, x0 + 16 + vw + 10, 180, th.text, DT_LEFT);
 
             SelectObject(mem, f_small);
             draw_text(
                 mem,
                 unit,
                 x0 + 24 + vw,
-                156,
+                154,
                 x1 - 12,
-                182,
+                180,
                 th.muted,
                 DT_LEFT,
             );
-            draw_text(mem, sub, x0 + 16, 182, x1 - 12, 202, th.text_2, DT_LEFT);
+            draw_text(mem, sub, x0 + 16, 180, x1 - 12, 200, th.text_2, DT_LEFT);
             if i == 4 {
-                draw_sparkline(mem, x0 + 16, 207, (x1 - x0) - 32, 18, &snap.activity, *dot_col);
+                // Sparkline nằm hoàn toàn ở dải riêng (205..223), KHÔNG bao giờ đè lên chữ!
+                draw_sparkline(mem, x0 + 16, 223, (x1 - x0) - 32, 16, &snap.activity, *dot_col);
             } else {
-                draw_line(mem, x0 + 16, 207, x1 - 16, 207, *dot_col, 2);
+                draw_line(mem, x0 + 16, 223, x1 - 16, 223, *dot_col, 2);
             }
         }
 
-        // ─── 4. MAIN AREA (y=222..638) ───
+        // ─── 4. MAIN AREA (y=238..660) ───
         let main_r = 804;
         let side_l = 818;
         let y_off = tab_off;
 
         match tab {
             Tab::Overview => {
-                draw_round_box(mem, 16, 222, main_r, 636, 10, th.surface, Some(th.border));
+                draw_round_box(mem, 16, 236, main_r, 654, 10, th.surface, Some(th.border));
                 SelectObject(mem, f_title);
                 draw_text(mem, "Điều khiển nhanh", 34, 234, 360, 266, th.text, DT_LEFT);
                 SelectObject(mem, f_small);
@@ -982,7 +979,7 @@ unsafe fn paint(hwnd: HWND) {
                 }
             }
             Tab::Apps => {
-                draw_round_box(mem, 16, 222, main_r, 636, 10, th.surface, Some(th.border));
+                draw_round_box(mem, 16, 236, main_r, 654, 10, th.surface, Some(th.border));
                 SelectObject(mem, f_title);
                 draw_text(
                     mem,
@@ -1014,12 +1011,13 @@ unsafe fn paint(hwnd: HWND) {
                     DT_LEFT,
                 );
 
-                // Bộ lọc: Tất cả / Game / Tiếng Anh
+                // Bộ lọc: Đang chạy / Tất cả / Game / Tiếng Anh
                 let filter = APP_FILTER.get();
                 let filters = [
-                    (AppFilter::All, "Tất cả", 34, 114),
-                    (AppFilter::Game, "Game Mode", 122, 234),
-                    (AppFilter::English, "Tiếng Anh (EN)", 242, 378),
+                    (AppFilter::Running, "Đang chạy", 34, 138),
+                    (AppFilter::All, "Đã cấu hình", 146, 268),
+                    (AppFilter::Game, "Game", 276, 354),
+                    (AppFilter::English, "Tiếng Anh", 362, 466),
                 ];
                 SelectObject(mem, f_btn);
                 for (f, lbl, fl, fr) in filters {
@@ -1039,14 +1037,29 @@ unsafe fn paint(hwnd: HWND) {
                 }
 
                 let mut combined: Vec<(String, AppMode)> = Vec::new();
-                if matches!(filter, AppFilter::All | AppFilter::Game) {
-                    for g in &snap.cfg.game_apps {
-                        combined.push((g.clone(), AppMode::Game));
+                match filter {
+                    AppFilter::Running => {
+                        for exe in &snap.running_apps {
+                            combined.push((exe.clone(), snap.cfg.app_mode(exe)));
+                        }
                     }
-                }
-                if matches!(filter, AppFilter::All | AppFilter::English) {
-                    for e in &snap.cfg.english_apps {
-                        combined.push((e.clone(), AppMode::En));
+                    AppFilter::All => {
+                        for g in &snap.cfg.game_apps {
+                            combined.push((g.clone(), AppMode::Game));
+                        }
+                        for e in &snap.cfg.english_apps {
+                            combined.push((e.clone(), AppMode::En));
+                        }
+                    }
+                    AppFilter::Game => {
+                        for g in &snap.cfg.game_apps {
+                            combined.push((g.clone(), AppMode::Game));
+                        }
+                    }
+                    AppFilter::English => {
+                        for e in &snap.cfg.english_apps {
+                            combined.push((e.clone(), AppMode::En));
+                        }
                     }
                 }
 
@@ -1137,7 +1150,7 @@ unsafe fn paint(hwnd: HWND) {
                 }
             }
             Tab::Macros => {
-                draw_round_box(mem, 16, 222, main_r, 636, 10, th.surface, Some(th.border));
+                draw_round_box(mem, 16, 236, main_r, 654, 10, th.surface, Some(th.border));
                 SelectObject(mem, f_title);
                 draw_text(mem, "Bảng gõ tắt (Macro)", 34, 234, 380, 264, th.text, DT_LEFT);
 
@@ -1204,7 +1217,7 @@ unsafe fn paint(hwnd: HWND) {
                 }
             }
             Tab::Convert => {
-                draw_round_box(mem, 16, 222, main_r, 636, 10, th.surface, Some(th.border));
+                draw_round_box(mem, 16, 236, main_r, 654, 10, th.surface, Some(th.border));
                 SelectObject(mem, f_title);
                 draw_text(
                     mem,
@@ -1274,7 +1287,7 @@ unsafe fn paint(hwnd: HWND) {
                 }
             }
             Tab::Settings => {
-                draw_round_box(mem, 16, 222, main_r, 636, 10, th.surface, Some(th.border));
+                draw_round_box(mem, 16, 236, main_r, 654, 10, th.surface, Some(th.border));
                 SelectObject(mem, f_title);
                 draw_text(mem, "Cài đặt hệ thống", 34, 234, 360, 264, th.text, DT_LEFT);
 
@@ -1382,7 +1395,7 @@ unsafe fn paint(hwnd: HWND) {
                 push_hit(&mut hits, 238, 524, 428, 568, Action::ReloadConfig);
             }
             Tab::Guide => {
-                draw_round_box(mem, 16, 222, main_r, 636, 10, th.surface, Some(th.border));
+                draw_round_box(mem, 16, 236, main_r, 654, 10, th.surface, Some(th.border));
                 SelectObject(mem, f_title);
                 draw_text(mem, "Hướng dẫn sử dụng nhanh", 34, 234, 460, 266, th.text, DT_LEFT);
                 SelectObject(mem, f_small);
@@ -1438,7 +1451,7 @@ unsafe fn paint(hwnd: HWND) {
         }
 
         // ─── 5. RIGHT INSPECTOR SIDEBAR ───
-        draw_round_box(mem, side_l, 222, WIN_W - 16, 636, 10, th.surface, Some(th.border));
+        draw_round_box(mem, side_l, 236, WIN_W - 16, 654, 10, th.surface, Some(th.border));
         draw_dot(mem, side_l + 22, 248, th.accent);
         SelectObject(mem, f_title);
         draw_text(mem, "Thông tin nhanh", side_l + 36, 232, WIN_W - 28, 264, th.text, DT_LEFT);
@@ -1457,7 +1470,7 @@ unsafe fn paint(hwnd: HWND) {
             "Hệ thống: Tối"
         };
         let specs = [
-            ("Engine", "vnkey-rs v0.6.0 (Rust)", th.cyan),
+            ("Engine", "vnkey-rs v0.7.0 (Rust)", th.cyan),
             ("Giao diện", theme_label, th.accent),
             ("Hook", "Win32 WH_KEYBOARD_LL", th.indigo),
             ("App active", exe_disp, th.amber),
@@ -1493,7 +1506,7 @@ unsafe fn paint(hwnd: HWND) {
         draw_text(
             mem,
             &format!(
-                "v0.6.0   ·   Uptime {}   ·   {} phím   ·   {} dấu   ·   Đồng bộ màu Windows",
+                "v0.7.0   ·   Uptime {}   ·   {} phím   ·   {} dấu   ·   Argus Theme",
                 format_uptime(snap.uptime_secs),
                 snap.keys_typed,
                 snap.transforms
