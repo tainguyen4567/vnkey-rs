@@ -79,6 +79,7 @@ impl Default for Config {
             hotkey: Hotkey::AltZ,
             english_apps: vec![
                 "code.exe".to_string(),
+                "code - insiders.exe".to_string(),
                 "cursor.exe".to_string(),
                 "zed.exe".to_string(),
                 "windowsterminal.exe".to_string(),
@@ -90,6 +91,9 @@ impl Default for Config {
                 "pycharm64.exe".to_string(),
                 "rider64.exe".to_string(),
                 "devenv.exe".to_string(),
+                "wezterm-gui.exe".to_string(),
+                "alacritty.exe".to_string(),
+                "kitty.exe".to_string(),
             ],
             game_apps: vec![
                 // FC Online / FIFA
@@ -182,7 +186,7 @@ impl Config {
     }
 
     pub fn save(&self) -> std::io::Result<()> {
-        let header = "# Cấu hình vnkey-rs v0.5.0\n\
+        let header = "# Cấu hình vnkey-rs v0.6.0\n\
                       # input_method: \"telex\" | \"simple_telex\" | \"vni\" | \"viqr\"\n\
                       # hotkey: \"alt_z\" | \"ctrl_shift\" | \"caps_lock\"\n\
                       # modern_tone: true (oà, uý) | false (òa, úy)\n\

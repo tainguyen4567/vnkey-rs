@@ -27,8 +27,8 @@ const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
 const DWMWCP_ROUND: u32 = 2;
 const ANIM_TIMER_ID: usize = 1;
 
-const WIN_W: i32 = 1080;
-const WIN_H: i32 = 684;
+const WIN_W: i32 = 1120;
+const WIN_H: i32 = 712;
 
 const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
     (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
@@ -137,10 +137,11 @@ pub enum Tab {
     Macros,
     Convert,
     Settings,
+    Guide,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum AppFilter {
+pub enum AppFilter {
     All,
     Game,
     English,
@@ -250,11 +251,12 @@ fn to_wide(s: &str) -> Vec<u16> {
 
 fn tab_bounds(tab: Tab) -> (i32, i32) {
     match tab {
-        Tab::Overview => (18, 132),
-        Tab::Apps => (142, 308),
-        Tab::Macros => (318, 412),
-        Tab::Convert => (422, 536),
-        Tab::Settings => (546, 642),
+        Tab::Overview => (18, 136),
+        Tab::Apps => (146, 322),
+        Tab::Macros => (332, 428),
+        Tab::Convert => (438, 558),
+        Tab::Settings => (568, 668),
+        Tab::Guide => (678, 804),
     }
 }
 
@@ -676,14 +678,14 @@ unsafe fn paint(hwnd: HWND) {
         FillRect(mem, &client, bg);
         DeleteObject(bg);
 
-        // Typography lớn hơn, rõ ràng hơn trên Windows DPI 100-125%
+        // Typography lớn hơn, rõ nét kiểu Argus
         let f_logo = make_font(22, FW_BOLD);
-        let f_title = make_font(19, FW_SEMIBOLD);
-        let f_kpi = make_font(30, FW_SEMIBOLD);
+        let f_title = make_font(21, FW_SEMIBOLD);
+        let f_kpi = make_font(32, FW_SEMIBOLD);
         let f_tab = make_font(16, FW_MEDIUM);
-        let f_label = make_font(16, FW_MEDIUM);
-        let f_small = make_font(13, FW_NORMAL);
-        let f_btn = make_font(14, FW_MEDIUM);
+        let f_label = make_font(17, FW_MEDIUM);
+        let f_small = make_font(14, FW_NORMAL);
+        let f_btn = make_font(15, FW_MEDIUM);
 
         // ─── 1. HEADER BAR (y=0..60) ───
         draw_round_box(mem, 0, 0, WIN_W, 60, 0, th.surface, None);
@@ -714,7 +716,7 @@ unsafe fn paint(hwnd: HWND) {
         SelectObject(mem, f_title);
         draw_text(mem, "vnkey-rs", 68, 11, 188, 49, th.text, DT_LEFT);
 
-        draw_round_box(mem, 224, 12, 728, 48, 10, th.bg, Some(th.border));
+        draw_round_box(mem, 224, 12, 768, 48, 10, th.bg, Some(th.border));
         let exe_disp = snap.last_exe.as_deref().unwrap_or("Đang chờ ứng dụng...");
         let mode_badge = match snap.current_mode {
             AppMode::Vi => "VI",
@@ -727,7 +729,7 @@ unsafe fn paint(hwnd: HWND) {
             &format!("App đang mở:  {exe_disp}   ·   Chế độ tự động:  {mode_badge}"),
             242,
             12,
-            712,
+            752,
             48,
             th.text_2,
             DT_LEFT,
@@ -750,37 +752,37 @@ unsafe fn paint(hwnd: HWND) {
         } else {
             th.text_2
         };
-        draw_round_box(mem, 744, 12, 858, 48, 8, toggle_fill, Some(toggle_border));
+        draw_round_box(mem, 784, 12, 898, 48, 8, toggle_fill, Some(toggle_border));
         SelectObject(mem, f_btn);
         draw_text(
             mem,
             if snap.cfg.enabled { "● Bật VI" } else { "○ Đã tắt" },
-            744,
+            784,
             12,
-            858,
+            898,
             48,
             toggle_txt,
             DT_CENTER,
         );
-        push_hit(&mut hits, 744, 12, 858, 48, Action::ToggleEnabled);
+        push_hit(&mut hits, 784, 12, 898, 48, Action::ToggleEnabled);
 
         let f_cfg = if hover == Some(Action::OpenConfig) {
             th.hover
         } else {
             th.surface
         };
-        draw_round_box(mem, 868, 12, 958, 48, 8, f_cfg, Some(th.border));
-        draw_text(mem, "Config", 868, 12, 958, 48, th.text_2, DT_CENTER);
-        push_hit(&mut hits, 868, 12, 958, 48, Action::OpenConfig);
+        draw_round_box(mem, 908, 12, 998, 48, 8, f_cfg, Some(th.border));
+        draw_text(mem, "Config", 908, 12, 998, 48, th.text_2, DT_CENTER);
+        push_hit(&mut hits, 908, 12, 998, 48, Action::OpenConfig);
 
         let f_hide = if hover == Some(Action::HideToTray) {
             th.hover
         } else {
             th.surface
         };
-        draw_round_box(mem, 968, 12, 1062, 48, 8, f_hide, Some(th.border));
-        draw_text(mem, "Ẩn khay", 968, 12, 1062, 48, th.text_2, DT_CENTER);
-        push_hit(&mut hits, 968, 12, 1062, 48, Action::HideToTray);
+        draw_round_box(mem, 1008, 12, WIN_W - 18, 48, 8, f_hide, Some(th.border));
+        draw_text(mem, "Ẩn khay", 1008, 12, WIN_W - 18, 48, th.text_2, DT_CENTER);
+        push_hit(&mut hits, 1008, 12, WIN_W - 18, 48, Action::HideToTray);
 
         // ─── 2. HORIZONTAL TAB BAR WITH SLIDING INDICATOR (y=61..104) ───
         draw_round_box(mem, 0, 61, WIN_W, 104, 0, th.surface, None);
@@ -792,6 +794,7 @@ unsafe fn paint(hwnd: HWND) {
             (Tab::Macros, "Gõ tắt"),
             (Tab::Convert, "Chuyển mã"),
             (Tab::Settings, "Cài đặt"),
+            (Tab::Guide, "Hướng dẫn"),
         ];
         SelectObject(mem, f_tab);
         for (t, label) in tabs {
@@ -915,8 +918,8 @@ unsafe fn paint(hwnd: HWND) {
         }
 
         // ─── 4. MAIN AREA (y=222..638) ───
-        let main_r = 772;
-        let side_l = 786;
+        let main_r = 804;
+        let side_l = 818;
         let y_off = tab_off;
 
         match tab {
@@ -1378,6 +1381,60 @@ unsafe fn paint(hwnd: HWND) {
                 draw_text(mem, "Tải lại cấu hình", 238, 524, 428, 568, th.text, DT_CENTER);
                 push_hit(&mut hits, 238, 524, 428, 568, Action::ReloadConfig);
             }
+            Tab::Guide => {
+                draw_round_box(mem, 16, 222, main_r, 636, 10, th.surface, Some(th.border));
+                SelectObject(mem, f_title);
+                draw_text(mem, "Hướng dẫn sử dụng nhanh", 34, 234, 460, 266, th.text, DT_LEFT);
+                SelectObject(mem, f_small);
+                draw_text(
+                    mem,
+                    "Tóm tắt cách dùng các tính năng chính của vnkey-rs v0.6.0",
+                    34,
+                    264,
+                    main_r - 20,
+                    286,
+                    th.muted,
+                    DT_LEFT,
+                );
+
+                let guides = [
+                    (
+                        th.accent,
+                        "1. Tự tắt tiếng Việt khi mở VS Code / IDE",
+                        "Vào tab \"Ứng dụng & Game\" → bấm \"Khôi phục mặc định\" để đưa code.exe, cursor.exe, powershell.exe về nhóm EN. Khi bấm vào VS Code, vnkey-rs sẽ tự chuyển sang E.",
+                    ),
+                    (
+                        th.amber,
+                        "2. Chat có dấu trong Game (FC Online, FIFA, Val, CS2...)",
+                        "Khi mở game trong danh sách GAME, app tự bật Game Mode: giữ nguyên phím W đơn để di chuyển (chỉ uw→ư, aw→ă, ow→ơ) và gửi phím chậm (4–8ms) để tránh mất chữ.",
+                    ),
+                    (
+                        th.cyan,
+                        "3. Gõ hết từ rồi mới gõ dấu (chuẩn Telex / Simple Telex)",
+                        "Đã tối ưu thứ tự dấu: nuawx / nuaxw → nữa; uuw / luuw → ưu / lưu; cuuws → cứu; huuwx → hữu. Khuyên dùng \"Simple Telex\" hoặc tắt \"Gõ W đơn thành ư\".",
+                    ),
+                    (
+                        th.green,
+                        "4. Gõ tắt (Macro) & Chuyển mã Clipboard",
+                        "Vào tab \"Gõ tắt\" → bấm \"Nạp 16 macro mẫu\" rồi gõ ko + Space → không. Ở tab \"Chuyển mã\": copy văn bản (Ctrl+C) rồi nhấn nút để bỏ dấu, đổi hoa/thường, VNI, TCVN3.",
+                    ),
+                    (
+                        th.rose,
+                        "5. Phím tắt & Quyền Administrator",
+                        "Nhấn Alt+Z (đổi được sang Ctrl+Shift hoặc CapsLock ở tab Cài đặt) hoặc click trái icon ở khay hệ thống. Nếu game chạy quyền Admin, hãy Run as administrator vnkey-rs.exe.",
+                    ),
+                ];
+
+                for (i, (dot, heading, body)) in guides.iter().enumerate() {
+                    let y = 296 + i as i32 * 64 + y_off;
+                    draw_round_box(mem, 30, y, main_r - 18, y + 58, 8, th.subtle, Some(th.border));
+                    draw_dot(mem, 48, y + 18, *dot);
+                    SelectObject(mem, f_label);
+                    draw_text(mem, heading, 64, y + 4, main_r - 30, y + 30, th.text, DT_LEFT);
+                    SelectObject(mem, f_small);
+                    draw_text(mem, body, 64, y + 30, main_r - 30, y + 54, th.text_2, DT_LEFT);
+                }
+            }
         }
 
         // ─── 5. RIGHT INSPECTOR SIDEBAR ───
@@ -1400,7 +1457,7 @@ unsafe fn paint(hwnd: HWND) {
             "Hệ thống: Tối"
         };
         let specs = [
-            ("Engine", "vnkey-rs v0.5.0 (Rust)", th.cyan),
+            ("Engine", "vnkey-rs v0.6.0 (Rust)", th.cyan),
             ("Giao diện", theme_label, th.accent),
             ("Hook", "Win32 WH_KEYBOARD_LL", th.indigo),
             ("App active", exe_disp, th.amber),
@@ -1429,21 +1486,21 @@ unsafe fn paint(hwnd: HWND) {
             }
         }
 
-        // ─── 6. BOTTOM STATUS BAR (y=646..684) ───
-        draw_round_box(mem, 0, 646, WIN_W, WIN_H, 0, th.surface, None);
-        draw_line(mem, 0, 646, WIN_W, 646, th.border, 1);
+        // ─── 6. BOTTOM STATUS BAR (y=672..712) ───
+        draw_round_box(mem, 0, WIN_H - 40, WIN_W, WIN_H, 0, th.surface, None);
+        draw_line(mem, 0, WIN_H - 40, WIN_W, WIN_H - 40, th.border, 1);
         SelectObject(mem, f_small);
         draw_text(
             mem,
             &format!(
-                "v0.5.0   ·   Uptime {}   ·   {} phím   ·   {} dấu   ·   Đồng bộ màu Windows",
+                "v0.6.0   ·   Uptime {}   ·   {} phím   ·   {} dấu   ·   Đồng bộ màu Windows",
                 format_uptime(snap.uptime_secs),
                 snap.keys_typed,
                 snap.transforms
             ),
             18,
-            646,
-            680,
+            WIN_H - 40,
+            720,
             WIN_H,
             th.muted,
             DT_LEFT,
@@ -1451,8 +1508,8 @@ unsafe fn paint(hwnd: HWND) {
 
         draw_dot(
             mem,
-            828,
-            665,
+            WIN_W - 252,
+            WIN_H - 20,
             if snap.effective_enabled {
                 th.green
             } else {
@@ -1466,9 +1523,9 @@ unsafe fn paint(hwnd: HWND) {
             } else {
                 "Tạm dừng"
             },
-            840,
-            646,
-            944,
+            WIN_W - 240,
+            WIN_H - 40,
+            WIN_W - 138,
             WIN_H,
             th.text_2,
             DT_LEFT,
@@ -1479,8 +1536,8 @@ unsafe fn paint(hwnd: HWND) {
         } else {
             (th.subtle, th.border, th.text_2, "Standard")
         };
-        draw_round_box(mem, 950, 653, 1062, 677, 12, pill_bg, Some(pill_bdr));
-        draw_text(mem, pill_txt, 950, 653, 1062, 677, pill_fg, DT_CENTER);
+        draw_round_box(mem, WIN_W - 130, WIN_H - 32, WIN_W - 18, WIN_H - 8, 12, pill_bg, Some(pill_bdr));
+        draw_text(mem, pill_txt, WIN_W - 130, WIN_H - 32, WIN_W - 18, WIN_H - 8, pill_fg, DT_CENTER);
 
         HITS.with(|h| *h.borrow_mut() = hits);
 
