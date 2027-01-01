@@ -1,0 +1,178 @@
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InputMethod {
+    Telex,
+    Vni,
+    Viqr,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Hotkey {
+    AltZ,
+    CtrlShift,
+    CapsLock,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AppMode {
+    Vi,
+    En,
+    Game,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub enabled: bool,
+    pub input_method: InputMethod,
+    /// true: kiểu mới (oà, uý); false: kiểu cũ (òa, úy)
+    pub modern_tone: bool,
+    pub free_tone: bool,
+    pub spell_check: bool,
+    pub macro_enabled: bool,
+    pub auto_switch: bool,
+    /// Tự động bật chế độ gửi phím từng ký tự với delay để gõ có dấu trong game (FC Online, FIFA...)
+    pub game_mode: bool,
+    /// Gửi phím có khoảng trễ nhỏ khi ở chế độ Game (ms)
+    pub game_delay_ms: u32,
+    /// Sửa lỗi thanh địa chỉ / autocomplete trên trình duyệt bằng cách chèn ký tự sạch
+    pub fix_browser_bar: bool,
+    pub hotkey: Hotkey,
+    /// Danh sách ứng dụng tự chuyển sang tiếng Anh
+    pub english_apps: Vec<String>,
+    /// Danh sách game tự bật chế độ Game (gửi Unicode chậm, tách từng phím)
+    pub game_apps: Vec<String>,
+    /// Bảng gõ tắt (key -> replacement)
+    pub macros: BTreeMap<String, String>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        let mut macros = BTreeMap::new();
+        macros.insert("vn".to_string(), "Việt Nam".to_string());
+        macros.insert("ko".to_string(), "không".to_string());
+        macros.insert("dc".to_string(), "được".to_string());
+        macros.insert("bt".to_string(), "bình thường".to_string());
+
+        Self {
+            enabled: true,
+            input_method: InputMethod::Telex,
+            modern_tone: true,
+            free_tone: true,
+            spell_check: true,
+            macro_enabled: true,
+            auto_switch: true,
+            game_mode: true,
+            game_delay_ms: 4,
+            fix_browser_bar: true,
+            hotkey: Hotkey::AltZ,
+            english_apps: vec![
+                "code.exe".to_string(),
+                "cursor.exe".to_string(),
+                "zed.exe".to_string(),
+                "windowsterminal.exe".to_string(),
+                "wt.exe".to_string(),
+                "pwsh.exe".to_string(),
+                "powershell.exe".to_string(),
+                "cmd.exe".to_string(),
+                "idea64.exe".to_string(),
+                "pycharm64.exe".to_string(),
+                "rider64.exe".to_string(),
+                "devenv.exe".to_string(),
+            ],
+            game_apps: vec![
+                "fczf.exe".to_string(),
+                "fifazf.exe".to_string(),
+                "fc24.exe".to_string(),
+                "fc25.exe".to_string(),
+                "fifa23.exe".to_string(),
+                "valorant-win64-shipping.exe".to_string(),
+                "league of legends.exe".to_string(),
+                "cs2.exe".to_string(),
+                "robloxplayerbeta.exe".to_string(),
+            ],
+            macros,
+        }
+    }
+}
+
+impl Config {
+    pub fn path() -> PathBuf {
+        std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join("config.toml")))
+            .unwrap_or_else(|| PathBuf::from("config.toml"))
+    }
+
+    pub fn load_or_create() -> Self {
+        let path = Self::path();
+        if let Ok(content) = fs::read_to_string(&path) {
+            if let Ok(mut cfg) = toml::from_str::<Config>(&content) {
+                cfg.normalize();
+                return cfg;
+            }
+        }
+        let cfg = Self::default();
+        let _ = cfg.save();
+        cfg
+    }
+
+    pub fn save(&self) -> std::io::Result<()> {
+        let header = "# Cấu hình vnkey-rs v0.2.0\n\
+                      # input_method: \"telex\" | \"vni\" | \"viqr\"\n\
+                      # hotkey: \"alt_z\" | \"ctrl_shift\" | \"caps_lock\"\n\
+                      # modern_tone: true (oà, uý) | false (òa, úy)\n\
+                      # game_apps: các game tự bật chế độ gửi phím từng ký tự (FC Online, FIFA...)\n\n";
+        let body = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
+        fs::write(Self::path(), format!("{header}{body}"))
+    }
+
+    pub fn normalize(&mut self) {
+        for app in &mut self.english_apps {
+            *app = app.trim().to_ascii_lowercase();
+        }
+        self.english_apps.retain(|s| !s.is_empty());
+        self.english_apps.sort();
+        self.english_apps.dedup();
+
+        for app in &mut self.game_apps {
+            *app = app.trim().to_ascii_lowercase();
+        }
+        self.game_apps.retain(|s| !s.is_empty());
+        self.game_apps.sort();
+        self.game_apps.dedup();
+    }
+
+    pub fn app_mode(&self, exe_name: &str) -> AppMode {
+        let lower = exe_name.to_ascii_lowercase();
+        if self.auto_switch && self.english_apps.iter().any(|a| a == &lower) {
+            AppMode::En
+        } else if self.game_mode && self.game_apps.iter().any(|a| a == &lower) {
+            AppMode::Game
+        } else {
+            AppMode::Vi
+        }
+    }
+
+    pub fn set_app_mode(&mut self, exe_name: &str, mode: AppMode) {
+        let lower = exe_name.trim().to_ascii_lowercase();
+        if lower.is_empty() {
+            return;
+        }
+        self.english_apps.retain(|a| a != &lower);
+        self.game_apps.retain(|a| a != &lower);
+        match mode {
+            AppMode::En => self.english_apps.push(lower),
+            AppMode::Game => self.game_apps.push(lower),
+            AppMode::Vi => {}
+        }
+        self.normalize();
+    }
+}
