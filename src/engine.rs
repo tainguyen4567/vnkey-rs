@@ -1,0 +1,725 @@
+use crate::config::{Config, InputMethod};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Edit {
+    /// Số phím Backspace cần gửi trước khi gõ `text`
+    pub backspaces: usize,
+    /// Chuỗi Unicode cần chèn
+    pub text: String,
+    /// true nếu muốn nuốt luôn phím gốc người dùng vừa nhấn
+    pub consume_key: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VowelBase {
+    A,
+    AW, // ă
+    AA, // â
+    E,
+    EE, // ê
+    I,
+    O,
+    OO, // ô
+    OW, // ơ
+    U,
+    UW, // ư
+    Y,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tone {
+    None = 0,
+    Acute = 1,    // sắc
+    Grave = 2,    // huyền
+    Hook = 3,     // hỏi
+    Tilde = 4,    // ngã
+    DotBelow = 5, // nặng
+}
+
+const VOWEL_TABLE: [[char; 6]; 12] = [
+    ['a', 'á', 'à', 'ả', 'ã', 'ạ'], // A
+    ['ă', 'ắ', 'ằ', 'ẳ', 'ẵ', 'ặ'], // AW
+    ['â', 'ấ', 'ầ', 'ẩ', 'ẫ', 'ậ'], // AA
+    ['e', 'é', 'è', 'ẻ', 'ẽ', 'ẹ'], // E
+    ['ê', 'ế', 'ề', 'ể', 'ễ', 'ệ'], // EE
+    ['i', 'í', 'ì', 'ỉ', 'ĩ', 'ị'], // I
+    ['o', 'ó', 'ò', 'ỏ', 'õ', 'ọ'], // O
+    ['ô', 'ố', 'ồ', 'ổ', 'ỗ', 'ộ'], // OO
+    ['ơ', 'ớ', 'ờ', 'ở', 'ỡ', 'ợ'], // OW
+    ['u', 'ú', 'ù', 'ủ', 'ũ', 'ụ'], // U
+    ['ư', 'ứ', 'ừ', 'ử', 'ữ', 'ự'], // UW
+    ['y', 'ý', 'ỳ', 'ỷ', 'ỹ', 'ỵ'], // Y
+];
+
+const VOWEL_TABLE_UPPER: [[char; 6]; 12] = [
+    ['A', 'Á', 'À', 'Ả', 'Ã', 'Ạ'],
+    ['Ă', 'Ắ', 'Ằ', 'Ẳ', 'Ẵ', 'Ặ'],
+    ['Â', 'Ấ', 'Ầ', 'Ẩ', 'Ẫ', 'Ậ'],
+    ['E', 'É', 'È', 'Ẻ', 'Ẽ', 'Ẹ'],
+    ['Ê', 'Ế', 'Ề', 'Ể', 'Ễ', 'Ệ'],
+    ['I', 'Í', 'Ì', 'Ỉ', 'Ĩ', 'Ị'],
+    ['O', 'Ó', 'Ò', 'Ỏ', 'Õ', 'Ọ'],
+    ['Ô', 'Ố', 'Ồ', 'Ổ', 'Ỗ', 'Ộ'],
+    ['Ơ', 'Ớ', 'Ờ', 'Ở', 'Ỡ', 'Ợ'],
+    ['U', 'Ú', 'Ù', 'Ủ', 'Ũ', 'Ụ'],
+    ['Ư', 'Ứ', 'Ừ', 'Ử', 'Ữ', 'Ự'],
+    ['Y', 'Ý', 'Ỳ', 'Ỷ', 'Ỹ', 'Ỵ'],
+];
+
+impl VowelBase {
+    fn index(self) -> usize {
+        self as usize
+    }
+
+    fn is_modified(self) -> bool {
+        matches!(
+            self,
+            Self::AW | Self::AA | Self::EE | Self::OO | Self::OW | Self::UW
+        )
+    }
+
+    fn is_plain(self) -> bool {
+        !self.is_modified()
+    }
+
+    fn render(self, tone: Tone, upper: bool) -> char {
+        if upper {
+            VOWEL_TABLE_UPPER[self.index()][tone as usize]
+        } else {
+            VOWEL_TABLE[self.index()][tone as usize]
+        }
+    }
+}
+
+fn parse_vowel(ch: char) -> Option<(VowelBase, Tone, bool)> {
+    for (i, row) in VOWEL_TABLE.iter().enumerate() {
+        for (t, &c) in row.iter().enumerate() {
+            if c == ch {
+                return Some((index_to_base(i), index_to_tone(t), false));
+            }
+        }
+    }
+    for (i, row) in VOWEL_TABLE_UPPER.iter().enumerate() {
+        for (t, &c) in row.iter().enumerate() {
+            if c == ch {
+                return Some((index_to_base(i), index_to_tone(t), true));
+            }
+        }
+    }
+    None
+}
+
+fn index_to_base(i: usize) -> VowelBase {
+    match i {
+        0 => VowelBase::A,
+        1 => VowelBase::AW,
+        2 => VowelBase::AA,
+        3 => VowelBase::E,
+        4 => VowelBase::EE,
+        5 => VowelBase::I,
+        6 => VowelBase::O,
+        7 => VowelBase::OO,
+        8 => VowelBase::OW,
+        9 => VowelBase::U,
+        10 => VowelBase::UW,
+        _ => VowelBase::Y,
+    }
+}
+
+fn index_to_tone(t: usize) -> Tone {
+    match t {
+        1 => Tone::Acute,
+        2 => Tone::Grave,
+        3 => Tone::Hook,
+        4 => Tone::Tilde,
+        5 => Tone::DotBelow,
+        _ => Tone::None,
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Engine {
+    /// Chuỗi hiện đang hiển thị trên màn hình cho từ hiện tại
+    buffer: Vec<char>,
+    /// Ngăn undo cho các thao tác biến đổi gần nhất trong cùng 1 từ
+    last_undo_key: Option<(char, Vec<char>)>,
+    /// Đã hủy biến đổi trong từ này (khi người dùng lặp phím để giữ nguyên tiếng Anh)
+    raw_mode: bool,
+}
+
+impl Engine {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn reset(&mut self) {
+        self.buffer.clear();
+        self.last_undo_key = None;
+        self.raw_mode = false;
+    }
+
+    pub fn backspace(&mut self) {
+        self.buffer.pop();
+        self.last_undo_key = None;
+        if self.buffer.is_empty() {
+            self.raw_mode = false;
+        }
+    }
+
+    /// Xử lý phím kết thúc từ (space, enter, tab, dấu câu...) và mở rộng gõ tắt nếu khớp.
+    pub fn process_boundary(&mut self, cfg: &Config) -> Option<Edit> {
+        let result = if cfg.macro_enabled && !self.buffer.is_empty() {
+            let word: String = self.buffer.iter().collect();
+            let lookup = cfg
+                .macros
+                .get(&word)
+                .or_else(|| cfg.macros.get(&word.to_lowercase()));
+            lookup.map(|replacement| Edit {
+                backspaces: self.buffer.len(),
+                text: replacement.clone(),
+                consume_key: false,
+            })
+        } else {
+            None
+        };
+        self.reset();
+        result
+    }
+
+    /// Xử lý một ký tự in được người dùng vừa nhấn.
+    /// Trả về `Some(Edit)` nếu cần thay đổi văn bản trên màn hình.
+    pub fn process_char(&mut self, ch: char, cfg: &Config) -> Option<Edit> {
+        // Nếu người dùng vừa nhấn lại đúng phím biến đổi để undo (vd: aaa -> aa, ass -> as)
+        if let Some((prev_key, prev_buf)) = self.last_undo_key.clone() {
+            if prev_key.eq_ignore_ascii_case(&ch) {
+                let backspaces = self.buffer.len();
+                let mut reverted = prev_buf;
+                reverted.push(ch);
+                let text: String = reverted.iter().collect();
+                self.buffer = reverted;
+                self.last_undo_key = None;
+                self.raw_mode = true;
+                return Some(Edit {
+                    backspaces,
+                    text,
+                    consume_key: true,
+                });
+            }
+        }
+
+        if self.raw_mode {
+            self.buffer.push(ch);
+            self.last_undo_key = None;
+            return None;
+        }
+
+        let lower = ch.to_ascii_lowercase();
+        let mut next = self.buffer.clone();
+        let mut transformed = false;
+
+        if cfg.spell_check && !self.buffer.is_empty() && !looks_like_vietnamese(&self.buffer) {
+            self.buffer.push(ch);
+            self.last_undo_key = None;
+            return None;
+        }
+
+        match cfg.input_method {
+            InputMethod::Telex => {
+                if let Some(tone) = telex_tone(lower) {
+                    if can_apply_tone(&next, cfg.free_tone) {
+                        transformed = apply_tone(&mut next, tone, cfg.modern_tone);
+                    }
+                } else if lower == 'z' {
+                    transformed = apply_tone(&mut next, Tone::None, cfg.modern_tone);
+                } else if lower == 'd' {
+                    transformed = apply_dd(&mut next);
+                } else if lower == 'w' {
+                    transformed = apply_telex_w(&mut next, ch.is_uppercase());
+                } else if matches!(lower, 'a' | 'e' | 'o') {
+                    transformed = apply_telex_hat(&mut next, lower);
+                }
+            }
+            InputMethod::Vni => {
+                if let Some(tone) = vni_tone(ch) {
+                    if can_apply_tone(&next, cfg.free_tone) {
+                        transformed = apply_tone(&mut next, tone, cfg.modern_tone);
+                    }
+                } else if ch == '0' {
+                    transformed = apply_tone(&mut next, Tone::None, cfg.modern_tone);
+                } else if ch == '9' {
+                    transformed = apply_dd(&mut next);
+                } else if ch == '6' {
+                    transformed = apply_vni_6(&mut next);
+                } else if ch == '7' {
+                    transformed = apply_vni_7(&mut next);
+                } else if ch == '8' {
+                    transformed = apply_vni_8(&mut next);
+                }
+            }
+            InputMethod::Viqr => {
+                if let Some(tone) = viqr_tone(ch) {
+                    if can_apply_tone(&next, cfg.free_tone) {
+                        transformed = apply_tone(&mut next, tone, cfg.modern_tone);
+                    }
+                } else if ch == '0' {
+                    transformed = apply_tone(&mut next, Tone::None, cfg.modern_tone);
+                } else if ch == 'd' || ch == 'D' {
+                    transformed = apply_dd(&mut next);
+                } else if ch == '^' {
+                    transformed = apply_vni_6(&mut next);
+                } else if ch == '+' {
+                    transformed = apply_vni_7(&mut next);
+                } else if ch == '(' {
+                    transformed = apply_vni_8(&mut next);
+                }
+            }
+        }
+
+        if transformed && next != self.buffer {
+            let edit = diff_edit(&self.buffer, &next);
+            self.last_undo_key = Some((ch, self.buffer.clone()));
+            self.buffer = next;
+            return Some(edit);
+        }
+
+        // Không biến đổi: nếu vừa gõ thêm nguyên âm và từ đang có dấu thì tái đặt dấu
+        self.last_undo_key = None;
+        next.push(ch);
+        if parse_vowel(ch).is_some() {
+            if let Some(rebalanced) = rebalance_tone(&mut next, cfg.modern_tone) {
+                let _ = rebalanced;
+                let edit = diff_edit(&self.buffer, &next);
+                self.buffer = next;
+                return Some(edit);
+            }
+        }
+
+        self.buffer.push(ch);
+        None
+    }
+}
+
+fn diff_edit(old: &[char], new: &[char]) -> Edit {
+    let common = old
+        .iter()
+        .zip(new.iter())
+        .take_while(|(a, b)| a == b)
+        .count();
+    Edit {
+        backspaces: old.len() - common,
+        text: new[common..].iter().collect(),
+        consume_key: true,
+    }
+}
+
+fn telex_tone(lower: char) -> Option<Tone> {
+    match lower {
+        's' => Some(Tone::Acute),
+        'f' => Some(Tone::Grave),
+        'r' => Some(Tone::Hook),
+        'x' => Some(Tone::Tilde),
+        'j' => Some(Tone::DotBelow),
+        _ => None,
+    }
+}
+
+fn vni_tone(ch: char) -> Option<Tone> {
+    match ch {
+        '1' => Some(Tone::Acute),
+        '2' => Some(Tone::Grave),
+        '3' => Some(Tone::Hook),
+        '4' => Some(Tone::Tilde),
+        '5' => Some(Tone::DotBelow),
+        _ => None,
+    }
+}
+
+fn viqr_tone(ch: char) -> Option<Tone> {
+    match ch {
+        '\'' => Some(Tone::Acute),
+        '`' => Some(Tone::Grave),
+        '?' => Some(Tone::Hook),
+        '~' => Some(Tone::Tilde),
+        '.' => Some(Tone::DotBelow),
+        _ => None,
+    }
+}
+
+fn can_apply_tone(buf: &[char], free_tone: bool) -> bool {
+    if buf.is_empty() {
+        return false;
+    }
+    if free_tone {
+        return buf.iter().any(|&c| parse_vowel(c).is_some());
+    }
+    parse_vowel(*buf.last().unwrap()).is_some()
+}
+
+/// Kiểm tra nhanh để tránh biến đổi các từ tiếng Anh có cụm phụ âm đầu không tồn tại trong tiếng Việt.
+fn looks_like_vietnamese(buf: &[char]) -> bool {
+    let first_non_vowel = buf
+        .iter()
+        .take_while(|&&c| parse_vowel(c).is_none())
+        .map(|c| c.to_ascii_lowercase())
+        .collect::<String>();
+
+    if first_non_vowel.is_empty() {
+        return true;
+    }
+
+    matches!(
+        first_non_vowel.as_str(),
+        "b" | "c"
+            | "ch"
+            | "d"
+            | "đ"
+            | "g"
+            | "gh"
+            | "gi"
+            | "h"
+            | "k"
+            | "kh"
+            | "l"
+            | "m"
+            | "n"
+            | "ng"
+            | "ngh"
+            | "nh"
+            | "p"
+            | "ph"
+            | "q"
+            | "qu"
+            | "r"
+            | "s"
+            | "t"
+            | "th"
+            | "tr"
+            | "v"
+            | "x"
+    )
+}
+
+fn apply_dd(buf: &mut [char]) -> bool {
+    // Chỉ biến đổi chữ d/D ở đầu từ
+    let Some(first) = buf.first_mut() else {
+        return false;
+    };
+    match *first {
+        'd' => {
+            *first = 'đ';
+            true
+        }
+        'D' => {
+            *first = 'Đ';
+            true
+        }
+        _ => false,
+    }
+}
+
+fn apply_telex_hat(buf: &mut [char], lower: char) -> bool {
+    let target = match lower {
+        'a' => (VowelBase::A, VowelBase::AA),
+        'e' => (VowelBase::E, VowelBase::EE),
+        'o' => (VowelBase::O, VowelBase::OO),
+        _ => return false,
+    };
+    for c in buf.iter_mut().rev() {
+        if let Some((base, tone, upper)) = parse_vowel(*c) {
+            if base == target.0 {
+                *c = target.1.render(tone, upper);
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn apply_telex_w(buf: &mut Vec<char>, is_upper: bool) -> bool {
+    // Nếu trước đó có uo -> ưu + ơ (vd: truowng -> trương, nguowif -> người)
+    if apply_uo_horn(buf) {
+        return true;
+    }
+    // Ngược lại biến đổi nguyên âm cuối cùng thuộc {a, o, u}
+    for c in buf.iter_mut().rev() {
+        if let Some((base, tone, upper)) = parse_vowel(*c) {
+            let new_base = match base {
+                VowelBase::A => Some(VowelBase::AW),
+                VowelBase::O => Some(VowelBase::OW),
+                VowelBase::U => Some(VowelBase::UW),
+                _ => None,
+            };
+            if let Some(nb) = new_base {
+                *c = nb.render(tone, upper);
+                return true;
+            }
+        }
+    }
+    // w đứng riêng (hoặc sau phụ âm không có a/o/u) -> ư
+    let has_vowel = buf.iter().any(|&c| parse_vowel(c).is_some());
+    if !has_vowel {
+        buf.push(if is_upper { 'Ư' } else { 'ư' });
+        return true;
+    }
+    false
+}
+
+fn apply_vni_6(buf: &mut [char]) -> bool {
+    for c in buf.iter_mut().rev() {
+        if let Some((base, tone, upper)) = parse_vowel(*c) {
+            let nb = match base {
+                VowelBase::A => Some(VowelBase::AA),
+                VowelBase::E => Some(VowelBase::EE),
+                VowelBase::O => Some(VowelBase::OO),
+                _ => None,
+            };
+            if let Some(nb) = nb {
+                *c = nb.render(tone, upper);
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn apply_vni_7(buf: &mut [char]) -> bool {
+    if apply_uo_horn(buf) {
+        return true;
+    }
+    for c in buf.iter_mut().rev() {
+        if let Some((base, tone, upper)) = parse_vowel(*c) {
+            let nb = match base {
+                VowelBase::O => Some(VowelBase::OW),
+                VowelBase::U => Some(VowelBase::UW),
+                _ => None,
+            };
+            if let Some(nb) = nb {
+                *c = nb.render(tone, upper);
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn apply_vni_8(buf: &mut [char]) -> bool {
+    for c in buf.iter_mut().rev() {
+        if let Some((base, tone, upper)) = parse_vowel(*c) {
+            if base == VowelBase::A {
+                *c = VowelBase::AW.render(tone, upper);
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn apply_uo_horn(buf: &mut [char]) -> bool {
+    let vowels = vowel_positions(buf);
+    if vowels.len() < 2 {
+        return false;
+    }
+    for win in vowels.windows(2).rev() {
+        let (i1, i2) = (win[0], win[1]);
+        if i2 != i1 + 1 {
+            continue;
+        }
+        let Some((b1, t1, u1)) = parse_vowel(buf[i1]) else {
+            continue;
+        };
+        let Some((b2, t2, u2)) = parse_vowel(buf[i2]) else {
+            continue;
+        };
+        if matches!(b1, VowelBase::U | VowelBase::UW) && b2 == VowelBase::O {
+            buf[i1] = VowelBase::UW.render(t1, u1);
+            buf[i2] = VowelBase::OW.render(t2, u2);
+            return true;
+        }
+    }
+    false
+}
+
+fn vowel_positions(buf: &[char]) -> Vec<usize> {
+    let mut pos: Vec<usize> = buf
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &c)| parse_vowel(c).map(|_| i))
+        .collect();
+
+    // Bỏ qua 'u' trong "qu" nếu còn nguyên âm khác
+    if pos.len() >= 2 && pos[0] == 1 && buf[0].eq_ignore_ascii_case(&'q') {
+        if let Some((VowelBase::U, _, _)) = parse_vowel(buf[pos[0]]) {
+            pos.remove(0);
+        }
+    }
+    // Bỏ qua 'i' trong "gi" nếu còn nguyên âm khác
+    if pos.len() >= 2 && pos[0] == 1 && buf[0].eq_ignore_ascii_case(&'g') {
+        if let Some((VowelBase::I, _, _)) = parse_vowel(buf[pos[0]]) {
+            pos.remove(0);
+        }
+    }
+    pos
+}
+
+fn find_tone_target(buf: &[char], modern_tone: bool) -> Option<usize> {
+    let pos = vowel_positions(buf);
+    if pos.is_empty() {
+        return None;
+    }
+    if pos.len() == 1 {
+        return Some(pos[0]);
+    }
+
+    // Ưu tiên nguyên âm có dấu mũ/móc (â, ă, ê, ô, ơ, ư); nếu có 2 (vd: ươ) thì chọn cái sau
+    let modified: Vec<usize> = pos
+        .iter()
+        .copied()
+        .filter(|&i| parse_vowel(buf[i]).is_some_and(|(b, _, _)| b.is_modified()))
+        .collect();
+    if let Some(&last_mod) = modified.last() {
+        return Some(last_mod);
+    }
+
+    let has_final_consonant = pos.last().is_some_and(|&last| last < buf.len() - 1);
+    if has_final_consonant {
+        // Âm tiết đóng: đặt dấu vào nguyên âm gần cuối (vd: hoàn, toán, hoàng)
+        return Some(*pos.last().unwrap());
+    }
+
+    if pos.len() >= 3 {
+        return Some(pos[1]);
+    }
+
+    // 2 nguyên âm, âm tiết mở
+    let (i1, i2) = (pos[0], pos[1]);
+    let b1 = parse_vowel(buf[i1]).unwrap().0;
+    let b2 = parse_vowel(buf[i2]).unwrap().0;
+    let is_oa_oe_uy = (b1 == VowelBase::O && matches!(b2, VowelBase::A | VowelBase::E))
+        || (b1 == VowelBase::U && b2 == VowelBase::Y);
+
+    if b1.is_plain() && b2.is_plain() && is_oa_oe_uy && modern_tone {
+        Some(i2)
+    } else {
+        Some(i1)
+    }
+}
+
+fn apply_tone(buf: &mut [char], tone: Tone, modern_tone: bool) -> bool {
+    let Some(target_idx) = find_tone_target(buf, modern_tone) else {
+        return false;
+    };
+    let mut changed = false;
+    for i in vowel_positions(buf) {
+        if let Some((base, cur_tone, upper)) = parse_vowel(buf[i]) {
+            let new_tone = if i == target_idx { tone } else { Tone::None };
+            if cur_tone != new_tone {
+                buf[i] = base.render(new_tone, upper);
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+fn rebalance_tone(buf: &mut [char], modern_tone: bool) -> Option<()> {
+    let existing = vowel_positions(buf).into_iter().find_map(|i| {
+        let (_, t, _) = parse_vowel(buf[i])?;
+        (t != Tone::None).then_some(t)
+    })?;
+    if apply_tone(buf, existing, modern_tone) {
+        Some(())
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn type_word(input: &str, cfg: &Config) -> String {
+        let mut engine = Engine::new();
+        let mut out: Vec<char> = Vec::new();
+        for ch in input.chars() {
+            match engine.process_char(ch, cfg) {
+                Some(edit) => {
+                    for _ in 0..edit.backspaces {
+                        out.pop();
+                    }
+                    out.extend(edit.text.chars());
+                    if !edit.consume_key {
+                        out.push(ch);
+                    }
+                }
+                None => out.push(ch),
+            }
+        }
+        out.into_iter().collect()
+    }
+
+    #[test]
+    fn telex_basic_and_complex() {
+        let cfg = Config::default();
+        assert_eq!(type_word("tieengs", &cfg), "tiếng");
+        assert_eq!(type_word("vieetj", &cfg), "việt");
+        assert_eq!(type_word("Vieetj", &cfg), "Việt");
+        assert_eq!(type_word("nguowif", &cfg), "người");
+        assert_eq!(type_word("truowngf", &cfg), "trường");
+        assert_eq!(type_word("dduwowcj", &cfg), "được");
+        assert_eq!(type_word("quas", &cfg), "quá");
+        assert_eq!(type_word("gias", &cfg), "giá");
+        assert_eq!(type_word("gif", &cfg), "gì");
+        assert_eq!(type_word("w", &cfg), "ư");
+    }
+
+    #[test]
+    fn telex_modern_vs_old_tone() {
+        let mut cfg = Config::default();
+        cfg.modern_tone = true;
+        assert_eq!(type_word("hoaf", &cfg), "hoà");
+        assert_eq!(type_word("thuys", &cfg), "thuý");
+
+        cfg.modern_tone = false;
+        assert_eq!(type_word("hoaf", &cfg), "hòa");
+        assert_eq!(type_word("thuys", &cfg), "thúy");
+    }
+
+    #[test]
+    fn telex_undo_and_english_guard() {
+        let cfg = Config::default();
+        assert_eq!(type_word("aaa", &cfg), "aa");
+        assert_eq!(type_word("ass", &cfg), "as");
+        assert_eq!(type_word("class", &cfg), "class");
+        assert_eq!(type_word("print", &cfg), "print");
+    }
+
+    #[test]
+    fn vni_basic() {
+        let mut cfg = Config::default();
+        cfg.input_method = InputMethod::Vni;
+        assert_eq!(type_word("tie6ng1", &cfg), "tiếng");
+        assert_eq!(type_word("vie6t5", &cfg), "việt");
+        assert_eq!(type_word("d9u7o7c5", &cfg), "được");
+        assert_eq!(type_word("hoa2", &cfg), "hoà");
+    }
+
+    #[test]
+    fn viqr_basic() {
+        let mut cfg = Config::default();
+        cfg.input_method = InputMethod::Viqr;
+        assert_eq!(type_word("tie^ng'", &cfg), "tiếng");
+        assert_eq!(type_word("vie^t.", &cfg), "việt");
+        assert_eq!(type_word("ddu+o+c.", &cfg), "được");
+    }
+
+    #[test]
+    fn macro_expansion() {
+        let cfg = Config::default();
+        let mut engine = Engine::new();
+        engine.process_char('v', &cfg);
+        engine.process_char('n', &cfg);
+        let edit = engine.process_boundary(&cfg).unwrap();
+        assert_eq!(edit.backspaces, 2);
+        assert_eq!(edit.text, "Việt Nam");
+    }
+}
