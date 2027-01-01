@@ -24,7 +24,10 @@ use windows_sys::Win32::System::DataExchange::{
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+use windows_sys::Win32::System::Registry::{
+    RegCloseKey, RegDeleteValueW, RegGetValueW, RegOpenKeyExW, RegSetValueExW, HKEY,
+    HKEY_CURRENT_USER, KEY_SET_VALUE, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
+};
 use windows_sys::Win32::System::Threading::{
     CreateMutexW, GetCurrentProcess, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW,
     PROCESS_QUERY_LIMITED_INFORMATION,
@@ -101,6 +104,72 @@ thread_local! {
 
 fn to_wide(s: &str) -> Vec<u16> {
     OsStr::new(s).encode_wide().chain(Some(0)).collect()
+}
+
+const STARTUP_REG_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+const STARTUP_VAL_NAME: &str = "vnkey-rs";
+
+unsafe fn is_startup_enabled() -> bool {
+    unsafe {
+        let sub = to_wide(STARTUP_REG_KEY);
+        let val = to_wide(STARTUP_VAL_NAME);
+        let mut size = 0u32;
+        let status = RegGetValueW(
+            HKEY_CURRENT_USER,
+            sub.as_ptr(),
+            val.as_ptr(),
+            RRF_RT_REG_SZ,
+            null_mut(),
+            null_mut(),
+            &mut size,
+        );
+        status == 0 && size > 0
+    }
+}
+
+unsafe fn set_startup_enabled(enable: bool) -> bool {
+    unsafe {
+        let sub = to_wide(STARTUP_REG_KEY);
+        let val = to_wide(STARTUP_VAL_NAME);
+        let mut hkey: HKEY = null_mut();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, sub.as_ptr(), 0, KEY_SET_VALUE, &mut hkey) != 0 {
+            return false;
+        }
+        let ok = if enable {
+            if let Ok(exe) = std::env::current_exe() {
+                let cmd = format!("\"{}\"", exe.to_string_lossy());
+                let wide = to_wide(&cmd);
+                RegSetValueExW(
+                    hkey,
+                    val.as_ptr(),
+                    0,
+                    REG_SZ,
+                    wide.as_ptr() as *const u8,
+                    (wide.len() * 2) as u32,
+                ) == 0
+            } else {
+                false
+            }
+        } else {
+            let st = RegDeleteValueW(hkey, val.as_ptr());
+            st == 0 || st == 2 // ERROR_FILE_NOT_FOUND
+        };
+        RegCloseKey(hkey);
+        ok
+    }
+}
+
+unsafe fn relaunch_as_admin() {
+    unsafe {
+        if let Ok(exe) = std::env::current_exe() {
+            let op = to_wide("runas");
+            let file = to_wide(&exe.to_string_lossy());
+            let res = ShellExecuteW(null_mut(), op.as_ptr(), file.as_ptr(), null(), null(), SW_SHOWNORMAL);
+            if res as isize > 32 {
+                PostQuitMessage(0);
+            }
+        }
+    }
 }
 
 unsafe fn read_reg_dword(subkey: &str, value_name: &str) -> Option<u32> {
@@ -352,6 +421,7 @@ fn snapshot_ui() -> UiSnapshot {
             current_mode: st.current_mode,
             last_exe: st.last_exe.clone(),
             is_admin: st.is_admin,
+            startup_enabled: unsafe { is_startup_enabled() },
             keys_typed: st.keys_typed,
             transforms: st.transforms,
             macros_used: st.macros_used,
@@ -422,6 +492,35 @@ fn handle_ui_action(action: UiAction) {
 
     match action {
         UiAction::SelectTab(_) => return,
+        UiAction::ToggleStartup => {
+            unsafe {
+                let cur = is_startup_enabled();
+                let _ = set_startup_enabled(!cur);
+            }
+            STATE.with(|s| {
+                if let Some(st) = s.borrow().as_ref() {
+                    ui_hwnd = st.ui_hwnd;
+                }
+            });
+            unsafe {
+                ui::refresh(ui_hwnd);
+            }
+            return;
+        }
+        UiAction::RelaunchAdmin => {
+            unsafe {
+                relaunch_as_admin();
+            }
+            return;
+        }
+        UiAction::OpenUrl(url) => {
+            let op = to_wide("open");
+            let target = to_wide(&url);
+            unsafe {
+                ShellExecuteW(null_mut(), op.as_ptr(), target.as_ptr(), null(), null(), SW_SHOWNORMAL);
+            }
+            return;
+        }
         UiAction::OpenConfig => {
             let path = Config::path();
             let op = to_wide("open");
