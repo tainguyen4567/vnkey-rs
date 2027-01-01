@@ -1,4 +1,4 @@
-use crate::config::{AppMode, Config, Hotkey, InputMethod};
+use crate::config::{AppMode, Config, Hotkey, InputMethod, ThemeMode};
 use crate::convert;
 use crate::engine::{Edit, Engine};
 use crate::ui::{self, Action as UiAction, UiSnapshot};
@@ -341,6 +341,11 @@ fn snapshot_ui() -> UiSnapshot {
             .iter()
             .filter(|exe| st.cfg.app_mode(exe) == AppMode::Game)
             .count();
+        let is_light_theme = match st.cfg.theme {
+            ThemeMode::System => st.is_light_theme,
+            ThemeMode::Light => true,
+            ThemeMode::Dark => false,
+        };
         UiSnapshot {
             cfg: st.cfg.clone(),
             effective_enabled: st.effective_enabled,
@@ -352,7 +357,7 @@ fn snapshot_ui() -> UiSnapshot {
             macros_used: st.macros_used,
             uptime_secs: st.started_at.elapsed().as_secs(),
             activity: st.activity,
-            is_light_theme: st.is_light_theme,
+            is_light_theme,
             sys_accent: st.sys_accent,
             running_apps,
             active_games_running,
@@ -530,6 +535,23 @@ fn handle_ui_action(action: UiAction) {
                             st.cfg.fix_browser_bar = !st.cfg.fix_browser_bar;
                         }
                         UiAction::ToggleMacro => st.cfg.macro_enabled = !st.cfg.macro_enabled,
+                        UiAction::SetTheme(mode) => {
+                            st.cfg.theme = mode;
+                            let is_light = match mode {
+                                ThemeMode::System => st.is_light_theme,
+                                ThemeMode::Light => true,
+                                ThemeMode::Dark => false,
+                            };
+                            unsafe {
+                                ui::apply_titlebar_theme(st.ui_hwnd, is_light);
+                            }
+                        }
+                        UiAction::AddMacro(k, v) => {
+                            st.cfg.add_macro(&k, &v);
+                        }
+                        UiAction::RemoveMacro(k) => {
+                            st.cfg.remove_macro(&k);
+                        }
                         UiAction::MergeDefaultMacros => st.cfg.merge_default_macros(),
                         UiAction::ResetAppsToDefault => {
                             st.cfg.reset_apps_to_default();

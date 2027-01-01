@@ -29,6 +29,20 @@ pub enum AppMode {
     Game,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeMode {
+    System,
+    Light,
+    Dark,
+}
+
+impl Default for ThemeMode {
+    fn default() -> Self {
+        Self::System
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -49,6 +63,7 @@ pub struct Config {
     /// Sửa lỗi thanh địa chỉ / autocomplete trên trình duyệt bằng cách chèn ký tự sạch
     pub fix_browser_bar: bool,
     pub hotkey: Hotkey,
+    pub theme: ThemeMode,
     /// Danh sách ứng dụng tự chuyển sang tiếng Anh
     pub english_apps: Vec<String>,
     /// Danh sách game tự bật chế độ Game (gửi Unicode chậm, tách từng phím)
@@ -77,6 +92,7 @@ impl Default for Config {
             game_delay_ms: 4,
             fix_browser_bar: true,
             hotkey: Hotkey::AltZ,
+            theme: ThemeMode::System,
             english_apps: vec![
                 "code.exe".to_string(),
                 "code - insiders.exe".to_string(),
@@ -185,8 +201,22 @@ impl Config {
         self.normalize();
     }
 
+    pub fn add_macro(&mut self, key: &str, value: &str) -> bool {
+        let k = key.trim().to_string();
+        let v = value.trim().to_string();
+        if k.is_empty() || v.is_empty() {
+            return false;
+        }
+        self.macros.insert(k, v);
+        true
+    }
+
+    pub fn remove_macro(&mut self, key: &str) {
+        self.macros.remove(key);
+    }
+
     pub fn save(&self) -> std::io::Result<()> {
-        let header = "# Cấu hình vnkey-rs v0.6.0\n\
+        let header = "# Cấu hình vnkey-rs v0.8.0\n\
                       # input_method: \"telex\" | \"simple_telex\" | \"vni\" | \"viqr\"\n\
                       # hotkey: \"alt_z\" | \"ctrl_shift\" | \"caps_lock\"\n\
                       # modern_tone: true (oà, uý) | false (òa, úy)\n\

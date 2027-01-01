@@ -1,4 +1,4 @@
-use crate::config::{AppMode, Config, Hotkey, InputMethod};
+use crate::config::{AppMode, Config, Hotkey, InputMethod, ThemeMode};
 use std::cell::{Cell, RefCell};
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
@@ -6,20 +6,21 @@ use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen,
+    BeginPaint, BitBlt, CreateCompatibleDC, CreateDIBSection, CreateFontW, CreatePen,
     CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, EndPaint, FillRect,
     GetTextExtentPoint32W, InvalidateRect, LineTo, MoveToEx, RoundRect, SelectObject, SetBkMode,
-    SetTextColor, UpdateWindow, CLEARTYPE_QUALITY, DT_CENTER, DT_LEFT, DT_NOPREFIX, DT_RIGHT,
-    DT_SINGLELINE, DT_VCENTER, FW_BOLD, FW_MEDIUM, FW_NORMAL, FW_SEMIBOLD, HDC, PAINTSTRUCT,
-    PS_SOLID, SRCCOPY, TRANSPARENT,
+    SetTextColor, UpdateWindow, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CLEARTYPE_QUALITY,
+    DIB_RGB_COLORS, DT_CENTER, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, FW_BOLD,
+    FW_NORMAL, FW_SEMIBOLD, HDC, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DrawIconEx, GetClientRect, GetSystemMetrics, KillTimer,
-    LoadCursorW, LoadIconW, RegisterClassW, SetCursor, SetForegroundWindow, SetTimer, ShowWindow,
-    DI_NORMAL, HICON, IDC_ARROW, IDC_HAND, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_RESTORE, SW_SHOW,
-    WM_CLOSE, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_TIMER,
-    WNDCLASSW, WS_CAPTION, WS_MINIMIZEBOX, WS_SYSMENU,
+    CreateWindowExW, DefWindowProcW, DrawIconEx, GetClientRect, GetSystemMetrics, GetWindowTextW,
+    KillTimer, LoadCursorW, LoadIconW, RegisterClassW, SendMessageW, SetCursor,
+    SetForegroundWindow, SetTimer, SetWindowTextW, ShowWindow, DI_NORMAL, ES_AUTOHSCROLL, HICON,
+    IDC_ARROW, IDC_HAND, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_RESTORE, SW_SHOW, WM_CLOSE,
+    WM_ERASEBKGND, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_SETFONT, WM_TIMER,
+    WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_MINIMIZEBOX, WS_SYSMENU, WS_TABSTOP,
 };
 
 const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
@@ -39,6 +40,7 @@ struct Theme {
     bg: COLORREF,
     surface: COLORREF,
     subtle: COLORREF,
+    track: COLORREF,
     hover: COLORREF,
     border: COLORREF,
     border_strong: COLORREF,
@@ -65,18 +67,18 @@ struct Theme {
 
 impl Theme {
     fn from_system(is_light: bool, _sys_accent: COLORREF) -> Self {
-        // Bảng màu chuẩn Argus: nền trung tính sáng, thẻ trắng phẳng, chữ tiêu đề đen đậm, nhấn đỏ crimson
         let accent = rgb(220, 38, 38);
         if is_light {
             Self {
-                bg: rgb(244, 245, 247),
+                bg: rgb(245, 246, 248),
                 surface: rgb(255, 255, 255),
-                subtle: rgb(249, 250, 251),
-                hover: rgb(238, 240, 244),
-                border: rgb(226, 229, 234),
-                border_strong: rgb(199, 204, 212),
-                text: rgb(15, 23, 42),      // đen đậm sắc nét
-                text_2: rgb(51, 65, 85),    // chữ phụ rõ ràng
+                subtle: rgb(250, 250, 252),
+                track: rgb(238, 240, 244),
+                hover: rgb(233, 236, 242),
+                border: rgb(226, 229, 235),
+                border_strong: rgb(196, 202, 212),
+                text: rgb(15, 23, 42),
+                text_2: rgb(55, 65, 81),
                 muted: rgb(100, 116, 139),
                 accent,
                 accent_soft: rgb(254, 242, 242),
@@ -92,7 +94,7 @@ impl Theme {
                 red: rgb(220, 38, 38),
                 red_soft: rgb(254, 242, 242),
                 red_border: rgb(254, 202, 202),
-                switch_off: rgb(203, 213, 225),
+                switch_off: rgb(206, 212, 222),
                 white: rgb(255, 255, 255),
             }
         } else {
@@ -100,14 +102,15 @@ impl Theme {
                 bg: rgb(20, 22, 27),
                 surface: rgb(30, 33, 40),
                 subtle: rgb(36, 40, 49),
+                track: rgb(24, 27, 34),
                 hover: rgb(46, 51, 62),
                 border: rgb(54, 60, 72),
                 border_strong: rgb(76, 84, 100),
                 text: rgb(241, 245, 249),
                 text_2: rgb(203, 213, 225),
                 muted: rgb(148, 163, 184),
-                accent,
-                accent_soft: lerp_color(rgb(30, 33, 40), accent, 0.22),
+                accent: rgb(239, 68, 68),
+                accent_soft: rgb(69, 26, 26),
                 cyan: rgb(56, 189, 248),
                 indigo: rgb(129, 140, 248),
                 amber: rgb(251, 191, 36),
@@ -156,6 +159,7 @@ pub enum Action {
     ToggleEnabled,
     SetMethod(InputMethod),
     SetHotkey(Hotkey),
+    SetTheme(ThemeMode),
     SetGameDelay(u32),
     ToggleModernTone,
     ToggleFreeTone,
@@ -165,6 +169,9 @@ pub enum Action {
     ToggleGameMode,
     ToggleFixBrowser,
     ToggleMacro,
+    AddMacro(String, String),
+    RemoveMacro(String),
+    SubmitMacroFromInputs,
     MergeDefaultMacros,
     ResetAppsToDefault,
     SetAppMode(String, AppMode),
@@ -222,7 +229,7 @@ impl AnimState {
     const fn new() -> Self {
         Self {
             tab_l: 18.0,
-            tab_r: 132.0,
+            tab_r: 136.0,
             tab_offset: 0.0,
             hover_alpha: 0.0,
             switches: [0.0; 8],
@@ -243,6 +250,8 @@ thread_local! {
     static HITS: RefCell<Vec<HitRect>> = const { RefCell::new(Vec::new()) };
     static ANIM: RefCell<AnimState> = const { RefCell::new(AnimState::new()) };
     static APP_ICON: Cell<HICON> = const { Cell::new(null_mut()) };
+    static MACRO_KEY_EDIT: Cell<HWND> = const { Cell::new(null_mut()) };
+    static MACRO_VAL_EDIT: Cell<HWND> = const { Cell::new(null_mut()) };
 }
 
 fn to_wide(s: &str) -> Vec<u16> {
@@ -271,6 +280,49 @@ fn switch_targets(cfg: &Config) -> [f32; 8] {
         if cfg.fix_browser_bar { 1.0 } else { 0.0 },
         if cfg.macro_enabled { 1.0 } else { 0.0 },
     ]
+}
+
+pub unsafe fn apply_titlebar_theme(hwnd: HWND, is_light: bool) {
+    unsafe {
+        if hwnd.is_null() {
+            return;
+        }
+        let dark: u32 = if is_light { 0 } else { 1 };
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            (&dark as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+    }
+}
+
+unsafe fn sync_macro_inputs(tab: Tab) {
+    unsafe {
+        let show = if tab == Tab::Macros { SW_SHOW } else { SW_HIDE };
+        let k = MACRO_KEY_EDIT.get();
+        let v = MACRO_VAL_EDIT.get();
+        if !k.is_null() {
+            ShowWindow(k, show);
+        }
+        if !v.is_null() {
+            ShowWindow(v, show);
+        }
+    }
+}
+
+unsafe fn read_edit_text(hwnd: HWND) -> String {
+    unsafe {
+        if hwnd.is_null() {
+            return String::new();
+        }
+        let mut buf = [0u16; 256];
+        let n = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+        if n <= 0 {
+            return String::new();
+        }
+        String::from_utf16_lossy(&buf[..n as usize])
+    }
 }
 
 unsafe fn start_anim(hwnd: HWND) {
@@ -304,11 +356,12 @@ unsafe fn step_anim(hwnd: HWND) {
         let hover_target = if has_hover { 1.0f32 } else { 0.0f32 };
         ANIM.with(|a| {
             let mut st = a.borrow_mut();
-            let ease = 0.24f32;
+            // Ease-out nhanh, mượt giống GPUI spring settle
+            let ease = 0.26f32;
 
             let dl = tl as f32 - st.tab_l;
             let dr = tr as f32 - st.tab_r;
-            if dl.abs() > 0.4 || dr.abs() > 0.4 {
+            if dl.abs() > 0.3 || dr.abs() > 0.3 {
                 st.tab_l += dl * ease;
                 st.tab_r += dr * ease;
                 still_moving = true;
@@ -317,8 +370,8 @@ unsafe fn step_anim(hwnd: HWND) {
                 st.tab_r = tr as f32;
             }
 
-            if st.tab_offset.abs() > 0.3 {
-                st.tab_offset *= 0.72;
+            if st.tab_offset.abs() > 0.25 {
+                st.tab_offset *= 0.68;
                 still_moving = true;
             } else {
                 st.tab_offset = 0.0;
@@ -326,7 +379,7 @@ unsafe fn step_anim(hwnd: HWND) {
 
             let dh = hover_target - st.hover_alpha;
             if dh.abs() > 0.02 {
-                st.hover_alpha += dh * 0.30;
+                st.hover_alpha += dh * 0.32;
                 still_moving = true;
             } else {
                 st.hover_alpha = hover_target;
@@ -334,8 +387,8 @@ unsafe fn step_anim(hwnd: HWND) {
 
             for i in 0..8 {
                 let d = targets[i] - st.switches[i];
-                if d.abs() > 0.015 {
-                    st.switches[i] += d * ease;
+                if d.abs() > 0.01 {
+                    st.switches[i] += d * 0.28;
                     still_moving = true;
                 } else {
                     st.switches[i] = targets[i];
@@ -363,7 +416,7 @@ pub unsafe fn create_window(on_snapshot: SnapshotFn, on_action: ActionFn) -> HWN
         let hinstance = GetModuleHandleW(null());
         let app_icon = LoadIconW(hinstance, 1usize as *const u16);
         APP_ICON.set(app_icon);
-        let class_name = to_wide("VnKeyRsArgusV5");
+        let class_name = to_wide("VnKeyRsArgusV8");
         let wc = WNDCLASSW {
             lpfnWndProc: Some(ui_wnd_proc),
             hInstance: hinstance,
@@ -397,13 +450,7 @@ pub unsafe fn create_window(on_snapshot: SnapshotFn, on_action: ActionFn) -> HWN
             null(),
         );
         if !hwnd.is_null() {
-            let dark: u32 = if is_light { 0 } else { 1 };
-            DwmSetWindowAttribute(
-                hwnd,
-                DWMWA_USE_IMMERSIVE_DARK_MODE,
-                (&dark as *const u32).cast(),
-                std::mem::size_of::<u32>() as u32,
-            );
+            apply_titlebar_theme(hwnd, is_light);
             let round = DWMWCP_ROUND;
             DwmSetWindowAttribute(
                 hwnd,
@@ -411,6 +458,44 @@ pub unsafe fn create_window(on_snapshot: SnapshotFn, on_action: ActionFn) -> HWN
                 (&round as *const u32).cast(),
                 std::mem::size_of::<u32>() as u32,
             );
+
+            // 2 ô nhập Macro trực tiếp trên giao diện (ẩn khi không ở tab Gõ tắt)
+            let edit_cls = to_wide("EDIT");
+            let empty = to_wide("");
+            let edit_font = make_font(15, FW_NORMAL);
+            let key_edit = CreateWindowExW(
+                0,
+                edit_cls.as_ptr(),
+                empty.as_ptr(),
+                WS_CHILD | WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32,
+                34,
+                308,
+                160,
+                32,
+                hwnd,
+                null_mut(),
+                hinstance,
+                null(),
+            );
+            let val_edit = CreateWindowExW(
+                0,
+                edit_cls.as_ptr(),
+                empty.as_ptr(),
+                WS_CHILD | WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32,
+                206,
+                308,
+                444,
+                32,
+                hwnd,
+                null_mut(),
+                hinstance,
+                null(),
+            );
+            SendMessageW(key_edit, WM_SETFONT, edit_font as WPARAM, 1);
+            SendMessageW(val_edit, WM_SETFONT, edit_font as WPARAM, 1);
+            MACRO_KEY_EDIT.set(key_edit);
+            MACRO_VAL_EDIT.set(val_edit);
+
             ShowWindow(hwnd, SW_SHOW);
             UpdateWindow(hwnd);
         }
@@ -464,7 +549,8 @@ fn hit_test(x: i32, y: i32) -> Option<Action> {
 
 unsafe fn make_font(height: i32, weight: u32) -> *mut core::ffi::c_void {
     unsafe {
-        let name = to_wide("Segoe UI");
+        // Windows 11 font chuẩn như Ray-lea/Argus (tự fallback sang Segoe UI nếu Win10)
+        let name = to_wide("Segoe UI Variable Text");
         CreateFontW(
             height,
             0,
@@ -571,19 +657,89 @@ fn lerp_color(a: COLORREF, b: COLORREF, t: f32) -> COLORREF {
     )
 }
 
-unsafe fn draw_switch_anim(dc: HDC, x: i32, y: i32, progress: f32, th: Theme) {
+/// Vẽ hình chữ nhật bo góc KHỬ RĂNG CƯA (SDF anti-aliasing) trực tiếp lên DIB 32-bit BGRA.
+unsafe fn aa_round_rect(
+    pixels: *mut u32,
+    buf_w: i32,
+    buf_h: i32,
+    l: f32,
+    t: f32,
+    r: f32,
+    b: f32,
+    radius: f32,
+    color: COLORREF,
+) {
+    if pixels.is_null() {
+        return;
+    }
+    let sr = (color & 0xFF) as f32;
+    let sg = ((color >> 8) & 0xFF) as f32;
+    let sb = ((color >> 16) & 0xFF) as f32;
+
+    let x0 = (l.floor() as i32 - 1).max(0);
+    let y0 = (t.floor() as i32 - 1).max(0);
+    let x1 = (r.ceil() as i32 + 1).min(buf_w - 1);
+    let y1 = (b.ceil() as i32 + 1).min(buf_h - 1);
+
+    let cx = (l + r) * 0.5;
+    let cy = (t + b) * 0.5;
+    let hw = (r - l) * 0.5 - radius;
+    let hh = (b - t) * 0.5 - radius;
+
     unsafe {
-        let p = progress.clamp(0.0, 1.0);
-        let bg = lerp_color(th.switch_off, th.accent, p);
-        draw_round_box(dc, x, y, x + 46, y + 26, 26, bg, None);
-        let kx = x + 3 + (20.0 * p).round() as i32;
-        draw_round_box(dc, kx, y + 3, kx + 20, y + 23, 20, th.white, None);
+        for y in y0..=y1 {
+            let py = y as f32 + 0.5;
+            let dy = (py - cy).abs() - hh;
+            let row = pixels.add((y * buf_w) as usize);
+            for x in x0..=x1 {
+                let px = x as f32 + 0.5;
+                let dx = (px - cx).abs() - hw;
+                let qx = dx.max(0.0);
+                let qy = dy.max(0.0);
+                let dist = (qx * qx + qy * qy).sqrt() + dx.max(dy).min(0.0) - radius;
+                let alpha = (0.5 - dist).clamp(0.0, 1.0);
+                if alpha <= 0.0 {
+                    continue;
+                }
+                let p = row.add(x as usize);
+                if alpha >= 0.999 {
+                    *p = ((sr as u32) << 16) | ((sg as u32) << 8) | (sb as u32);
+                } else {
+                    let dst = *p;
+                    let db = (dst & 0xFF) as f32;
+                    let dg = ((dst >> 8) & 0xFF) as f32;
+                    let dr = ((dst >> 16) & 0xFF) as f32;
+                    let nr = (dr + (sr - dr) * alpha) as u32;
+                    let ng = (dg + (sg - dg) * alpha) as u32;
+                    let nb = (db + (sb - db) * alpha) as u32;
+                    *p = (nr << 16) | (ng << 8) | nb;
+                }
+            }
+        }
     }
 }
 
-unsafe fn draw_dot(dc: HDC, cx: i32, cy: i32, color: COLORREF) {
+unsafe fn aa_dot(pixels: *mut u32, buf_w: i32, buf_h: i32, cx: f32, cy: f32, rad: f32, color: COLORREF) {
     unsafe {
-        draw_round_box(dc, cx - 5, cy - 5, cx + 5, cy + 5, 10, color, None);
+        aa_round_rect(pixels, buf_w, buf_h, cx - rad, cy - rad, cx + rad, cy + rad, rad, color);
+    }
+}
+
+unsafe fn aa_switch(
+    pixels: *mut u32,
+    buf_w: i32,
+    buf_h: i32,
+    x: f32,
+    y: f32,
+    progress: f32,
+    th: Theme,
+) {
+    let p = progress.clamp(0.0, 1.0);
+    let bg = lerp_color(th.switch_off, th.accent, p);
+    unsafe {
+        aa_round_rect(pixels, buf_w, buf_h, x, y, x + 46.0, y + 26.0, 13.0, bg);
+        let kx = x + 3.0 + 20.0 * p;
+        aa_round_rect(pixels, buf_w, buf_h, kx, y + 3.0, kx + 20.0, y + 23.0, 10.0, th.white);
     }
 }
 
@@ -629,6 +785,45 @@ fn format_uptime(secs: u64) -> String {
     }
 }
 
+/// Vẽ thanh segmented control kiểu Argus (track xám nhạt, nút active trắng nổi viền mỏng)
+unsafe fn draw_segment_button(
+    dc: HDC,
+    l: i32,
+    t: i32,
+    r: i32,
+    b: i32,
+    label: &str,
+    active: bool,
+    hovered: bool,
+    th: Theme,
+) {
+    unsafe {
+        let fill = if active {
+            th.surface
+        } else if hovered {
+            th.hover
+        } else {
+            th.track
+        };
+        let bdr = if active {
+            Some(th.border_strong)
+        } else {
+            None
+        };
+        draw_round_box(dc, l, t, r, b, 6, fill, bdr);
+        draw_text(
+            dc,
+            label,
+            l,
+            t,
+            r,
+            b,
+            if active { th.text } else { th.text_2 },
+            DT_CENTER,
+        );
+    }
+}
+
 unsafe fn paint(hwnd: HWND) {
     unsafe {
         let Some(get_snap) = ON_SNAPSHOT.get() else {
@@ -657,7 +852,7 @@ unsafe fn paint(hwnd: HWND) {
             )
         });
 
-        let mut hits: Vec<HitRect> = Vec::with_capacity(80);
+        let mut hits: Vec<HitRect> = Vec::with_capacity(96);
         let mut ps: PAINTSTRUCT = std::mem::zeroed();
         let hdc = BeginPaint(hwnd, &mut ps);
         let mut client = RECT {
@@ -667,18 +862,32 @@ unsafe fn paint(hwnd: HWND) {
             bottom: 0,
         };
         GetClientRect(hwnd, &mut client);
-        let w = client.right - client.left;
-        let h = client.bottom - client.top;
+        let w = (client.right - client.left).max(1);
+        let h = (client.bottom - client.top).max(1);
 
+        // Tạo 32-bit top-down DIBSection để vẽ GDI + SDF anti-aliasing không răng cưa
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h, // top-down
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                ..std::mem::zeroed()
+            },
+            bmiColors: [std::mem::zeroed()],
+        };
+        let mut raw_bits: *mut core::ffi::c_void = null_mut();
         let mem = CreateCompatibleDC(hdc);
-        let bmp = CreateCompatibleBitmap(hdc, w, h);
+        let bmp = CreateDIBSection(mem, &bmi, DIB_RGB_COLORS, &mut raw_bits, null_mut(), 0);
         let old_bmp = SelectObject(mem, bmp);
+        let px = raw_bits as *mut u32;
 
         let bg = CreateSolidBrush(th.bg);
         FillRect(mem, &client, bg);
         DeleteObject(bg);
 
-        // Typography lớn, tiêu đề đen đậm sắc nét kiểu Argus
         let f_logo = make_font(22, FW_BOLD);
         let f_title = make_font(22, FW_BOLD);
         let f_kpi = make_font(32, FW_BOLD);
@@ -695,12 +904,21 @@ unsafe fn paint(hwnd: HWND) {
         if !app_icon.is_null() {
             DrawIconEx(mem, 18, 11, app_icon, 38, 38, 0, null_mut(), DI_NORMAL);
         } else {
-            let badge_col = if snap.effective_enabled {
-                th.accent
-            } else {
-                th.muted
-            };
-            draw_round_box(mem, 18, 11, 56, 49, 9, badge_col, None);
+            aa_round_rect(
+                px,
+                w,
+                h,
+                18.0,
+                11.0,
+                56.0,
+                49.0,
+                9.0,
+                if snap.effective_enabled {
+                    th.accent
+                } else {
+                    th.muted
+                },
+            );
             SelectObject(mem, f_logo);
             draw_text(
                 mem,
@@ -736,55 +954,88 @@ unsafe fn paint(hwnd: HWND) {
         );
 
         let toggle_fill = if hover == Some(Action::ToggleEnabled) {
-            th.accent_soft
+            th.hover
         } else if snap.cfg.enabled {
             th.green_soft
         } else {
-            th.hover
+            th.subtle
         };
         let toggle_border = if snap.cfg.enabled {
             th.green
         } else {
             th.border_strong
         };
-        let toggle_txt = if snap.cfg.enabled {
-            th.green_text
-        } else {
-            th.text_2
-        };
         draw_round_box(mem, 784, 12, 898, 48, 8, toggle_fill, Some(toggle_border));
+        aa_dot(
+            px,
+            w,
+            h,
+            804.0,
+            30.0,
+            4.5,
+            if snap.cfg.enabled { th.green } else { th.muted },
+        );
         SelectObject(mem, f_btn);
         draw_text(
             mem,
-            if snap.cfg.enabled { "● Bật VI" } else { "○ Đã tắt" },
-            784,
+            if snap.cfg.enabled { "Bật VI" } else { "Đã tắt" },
+            814,
             12,
-            898,
+            892,
             48,
-            toggle_txt,
+            if snap.cfg.enabled {
+                th.green_text
+            } else {
+                th.text_2
+            },
             DT_CENTER,
         );
         push_hit(&mut hits, 784, 12, 898, 48, Action::ToggleEnabled);
 
-        let f_cfg = if hover == Some(Action::OpenConfig) {
-            th.hover
-        } else {
-            th.surface
-        };
-        draw_round_box(mem, 908, 12, 998, 48, 8, f_cfg, Some(th.border));
+        draw_round_box(
+            mem,
+            908,
+            12,
+            998,
+            48,
+            8,
+            if hover == Some(Action::OpenConfig) {
+                th.hover
+            } else {
+                th.surface
+            },
+            Some(th.border),
+        );
         draw_text(mem, "Config", 908, 12, 998, 48, th.text_2, DT_CENTER);
         push_hit(&mut hits, 908, 12, 998, 48, Action::OpenConfig);
 
-        let f_hide = if hover == Some(Action::HideToTray) {
-            th.hover
-        } else {
-            th.surface
-        };
-        draw_round_box(mem, 1008, 12, WIN_W - 18, 48, 8, f_hide, Some(th.border));
-        draw_text(mem, "Ẩn khay", 1008, 12, WIN_W - 18, 48, th.text_2, DT_CENTER);
+        draw_round_box(
+            mem,
+            1008,
+            12,
+            WIN_W - 18,
+            48,
+            8,
+            if hover == Some(Action::HideToTray) {
+                th.hover
+            } else {
+                th.surface
+            },
+            Some(th.border),
+        );
+        draw_text(
+            mem,
+            "Ẩn khay",
+            1008,
+            12,
+            WIN_W - 18,
+            48,
+            th.text_2,
+            DT_CENTER,
+        );
         push_hit(&mut hits, 1008, 12, WIN_W - 18, 48, Action::HideToTray);
 
-        // ─── 2. HORIZONTAL TAB BAR WITH SLIDING INDICATOR (y=61..104) ───
+        // ─── 2. HORIZONTAL TAB BAR (y=61..104) ───
         draw_round_box(mem, 0, 61, WIN_W, 104, 0, th.surface, None);
         draw_line(mem, 0, 104, WIN_W, 104, th.border, 1);
 
@@ -813,7 +1064,7 @@ unsafe fn paint(hwnd: HWND) {
         }
         draw_line(mem, tab_l + 6, 103, tab_r - 6, 103, th.accent, 3);
 
-        // ─── 3. KPI METRIC STRIP (y=114..228, tách riêng vùng sparkline tránh đè chữ!) ───
+        // ─── 3. KPI METRIC STRIP (y=114..228) ───
         draw_round_box(mem, 16, 114, WIN_W - 16, 228, 10, th.surface, Some(th.border));
         let method_name = match snap.cfg.input_method {
             InputMethod::Telex => "Telex",
@@ -886,7 +1137,7 @@ unsafe fn paint(hwnd: HWND) {
             if i > 0 {
                 draw_line(mem, x0, 124, x0, 218, th.border, 1);
             }
-            draw_dot(mem, x0 + 20, 134, *dot_col);
+            aa_dot(px, w, h, (x0 + 20) as f32, 133.0, 4.5, *dot_col);
             SelectObject(mem, f_small);
             draw_text(mem, label, x0 + 32, 122, x1 - 12, 144, th.muted, DT_LEFT);
 
@@ -895,26 +1146,16 @@ unsafe fn paint(hwnd: HWND) {
             draw_text(mem, val, x0 + 16, 144, x0 + 16 + vw + 10, 180, th.text, DT_LEFT);
 
             SelectObject(mem, f_small);
-            draw_text(
-                mem,
-                unit,
-                x0 + 24 + vw,
-                154,
-                x1 - 12,
-                180,
-                th.muted,
-                DT_LEFT,
-            );
+            draw_text(mem, unit, x0 + 24 + vw, 154, x1 - 12, 180, th.muted, DT_LEFT);
             draw_text(mem, sub, x0 + 16, 180, x1 - 12, 200, th.text_2, DT_LEFT);
             if i == 4 {
-                // Sparkline nằm hoàn toàn ở dải riêng (205..223), KHÔNG bao giờ đè lên chữ!
                 draw_sparkline(mem, x0 + 16, 223, (x1 - x0) - 32, 16, &snap.activity, *dot_col);
             } else {
                 draw_line(mem, x0 + 16, 223, x1 - 16, 223, *dot_col, 2);
             }
         }
 
-        // ─── 4. MAIN AREA (y=238..660) ───
+        // ─── 4. MAIN AREA (y=236..654) ───
         let main_r = 804;
         let side_l = 818;
         let y_off = tab_off;
@@ -923,15 +1164,15 @@ unsafe fn paint(hwnd: HWND) {
             Tab::Overview => {
                 draw_round_box(mem, 16, 236, main_r, 654, 10, th.surface, Some(th.border));
                 SelectObject(mem, f_title);
-                draw_text(mem, "Điều khiển nhanh", 34, 234, 360, 266, th.text, DT_LEFT);
+                draw_text(mem, "Điều khiển nhanh", 34, 248, 360, 280, th.text, DT_LEFT);
                 SelectObject(mem, f_small);
                 draw_text(
                     mem,
-                    "Màu sắc tự đồng bộ theo theme Windows — mọi thay đổi lưu ngay vào config.toml",
+                    "Tất cả công tắc khử răng cưa mượt mà — lưu tức thì vào config.toml",
                     34,
-                    264,
+                    278,
                     660,
-                    284,
+                    298,
                     th.muted,
                     DT_LEFT,
                 );
@@ -947,13 +1188,13 @@ unsafe fn paint(hwnd: HWND) {
                     (7, "Gõ tắt (Macro)", "Mở rộng khi nhấn Space", Action::ToggleMacro, th.green),
                 ];
 
-                let card_w = 352;
+                let card_w = 368;
                 let card_h = 76;
                 for (idx, (sw_i, title, sub, action, dot)) in tiles.iter().enumerate() {
                     let col = (idx % 2) as i32;
                     let row = (idx / 2) as i32;
-                    let l = 34 + col * (card_w + 14);
-                    let t = 294 + row * (card_h + 10);
+                    let l = 34 + col * (card_w + 16);
+                    let t = 308 + row * (card_h + 10);
                     let r = l + card_w;
                     let b = t + card_h;
                     let fill = if hover.as_ref() == Some(action) {
@@ -969,49 +1210,42 @@ unsafe fn paint(hwnd: HWND) {
                     let ta = t + y_off;
                     let ba = b + y_off;
                     draw_round_box(mem, l, ta, r, ba, 8, fill, Some(bdr));
-                    draw_dot(mem, l + 18, ta + 27, *dot);
+                    aa_dot(px, w, h, (l + 18) as f32, (ta + 26) as f32, 4.5, *dot);
                     SelectObject(mem, f_label);
-                    draw_text(mem, title, l + 34, ta + 10, r - 64, ta + 40, th.text, DT_LEFT);
+                    draw_text(mem, title, l + 34, ta + 10, r - 68, ta + 40, th.text, DT_LEFT);
                     SelectObject(mem, f_small);
-                    draw_text(mem, sub, l + 34, ta + 40, r - 64, ta + 64, th.muted, DT_LEFT);
-                    draw_switch_anim(mem, r - 58, ta + 25, sw_pos[*sw_i], th);
+                    draw_text(mem, sub, l + 34, ta + 40, r - 68, ta + 64, th.muted, DT_LEFT);
+                    aa_switch(px, w, h, (r - 60) as f32, (ta + 25) as f32, sw_pos[*sw_i], th);
                     push_hit(&mut hits, l, t, r, b, action.clone());
                 }
             }
             Tab::Apps => {
                 draw_round_box(mem, 16, 236, main_r, 654, 10, th.surface, Some(th.border));
                 SelectObject(mem, f_title);
-                draw_text(
-                    mem,
-                    "Quản lý Ứng dụng & Game",
-                    34,
-                    234,
-                    420,
-                    264,
-                    th.text,
-                    DT_LEFT,
-                );
-                // Nút Khôi phục mặc định (rất hữu ích nếu bấm nhầm IDE vào GAME)
-                let rf_fill = if hover == Some(Action::ResetAppsToDefault) { th.hover } else { th.subtle };
-                draw_round_box(mem, 558, 234, main_r - 18, 266, 7, rf_fill, Some(th.border));
-                SelectObject(mem, f_btn);
-                draw_text(mem, "Khôi phục mặc định", 558, 234, main_r - 18, 266, th.text_2, DT_CENTER);
-                push_hit(&mut hits, 558, 234, main_r - 18, 266, Action::ResetAppsToDefault);
+                draw_text(mem, "Quản lý Ứng dụng & Game", 34, 248, 440, 278, th.text, DT_LEFT);
 
-                // Giải thích ngắn gọn, dễ hiểu
+                let rf_fill = if hover == Some(Action::ResetAppsToDefault) {
+                    th.hover
+                } else {
+                    th.subtle
+                };
+                draw_round_box(mem, 588, 248, main_r - 18, 280, 7, rf_fill, Some(th.border));
+                SelectObject(mem, f_btn);
+                draw_text(mem, "Khôi phục mặc định", 588, 248, main_r - 18, 280, th.text_2, DT_CENTER);
+                push_hit(&mut hits, 588, 248, main_r - 18, 280, Action::ResetAppsToDefault);
+
                 SelectObject(mem, f_small);
                 draw_text(
                     mem,
-                    "VI = Gõ tiếng Việt  ·  EN = Tự tắt tiếng Việt (cho IDE/Code)  ·  GAME = Giữ phím W + gửi phím chậm",
+                    "VI = Gõ tiếng Việt  ·  EN = Tự tắt (cho IDE/VS Code)  ·  GAME = Giữ phím W + gửi phím chậm",
                     34,
-                    266,
+                    280,
                     main_r - 18,
-                    286,
+                    300,
                     th.muted,
                     DT_LEFT,
                 );
 
-                // Bộ lọc: Đang chạy / Tất cả / Game / Tiếng Anh
                 let filter = APP_FILTER.get();
                 let filters = [
                     (AppFilter::Running, "Đang chạy", 34, 138),
@@ -1019,21 +1253,12 @@ unsafe fn paint(hwnd: HWND) {
                     (AppFilter::Game, "Game", 276, 354),
                     (AppFilter::English, "Tiếng Anh", 362, 466),
                 ];
+                draw_round_box(mem, 30, 306, 470, 342, 8, th.track, None);
                 SelectObject(mem, f_btn);
                 for (f, lbl, fl, fr) in filters {
                     let act = filter == f;
-                    draw_round_box(
-                        mem,
-                        fl,
-                        294,
-                        fr,
-                        326,
-                        7,
-                        if act { th.accent } else { th.subtle },
-                        Some(if act { th.accent } else { th.border }),
-                    );
-                    draw_text(mem, lbl, fl, 294, fr, 326, if act { th.white } else { th.text_2 }, DT_CENTER);
-                    push_hit(&mut hits, fl, 294, fr, 326, Action::SetAppFilter(f));
+                    draw_segment_button(mem, fl, 309, fr, 339, lbl, act, hover == Some(Action::SetAppFilter(f)), th);
+                    push_hit(&mut hits, fl, 309, fr, 339, Action::SetAppFilter(f));
                 }
 
                 let mut combined: Vec<(String, AppMode)> = Vec::new();
@@ -1071,33 +1296,32 @@ unsafe fn paint(hwnd: HWND) {
                     APPS_PAGE.set(page);
                 }
 
-                // Nút phân trang
                 SelectObject(mem, f_small);
                 draw_text(
                     mem,
-                    &format!("Trang {}/{}  ({} app)", page + 1, total_pages, combined.len()),
+                    &format!("Trang {}/{} ({} app)", page + 1, total_pages, combined.len()),
                     500,
-                    294,
-                    656,
-                    326,
+                    309,
+                    686,
+                    339,
                     th.muted,
                     DT_RIGHT,
                 );
-                draw_round_box(mem, 666, 294, 706, 326, 6, th.subtle, Some(th.border));
-                draw_text(mem, "‹", 666, 294, 706, 326, th.text, DT_CENTER);
-                push_hit(&mut hits, 666, 294, 706, 326, Action::AppsPrevPage);
-                draw_round_box(mem, 712, 294, main_r - 18, 326, 6, th.subtle, Some(th.border));
-                draw_text(mem, "›", 712, 294, main_r - 18, 326, th.text, DT_CENTER);
-                push_hit(&mut hits, 712, 294, main_r - 18, 326, Action::AppsNextPage);
+                draw_round_box(mem, 696, 309, 738, 339, 6, th.subtle, Some(th.border));
+                draw_text(mem, "‹", 696, 309, 738, 339, th.text, DT_CENTER);
+                push_hit(&mut hits, 696, 309, 738, 339, Action::AppsPrevPage);
+                draw_round_box(mem, 744, 309, main_r - 18, 339, 6, th.subtle, Some(th.border));
+                draw_text(mem, "›", 744, 309, main_r - 18, 339, th.text, DT_CENTER);
+                push_hit(&mut hits, 744, 309, main_r - 18, 339, Action::AppsNextPage);
 
-                draw_round_box(mem, 30, 336, main_r - 18, 366, 6, th.bg, None);
+                draw_round_box(mem, 30, 352, main_r - 18, 382, 6, th.bg, None);
                 SelectObject(mem, f_small);
-                draw_text(mem, "TÊN ỨNG DỤNG (.EXE)", 46, 336, 460, 366, th.muted, DT_LEFT);
-                draw_text(mem, "CHỌN CHẾ ĐỘ", 510, 336, main_r - 34, 366, th.muted, DT_RIGHT);
+                draw_text(mem, "TÊN ỨNG DỤNG (.EXE)", 46, 352, 460, 382, th.muted, DT_LEFT);
+                draw_text(mem, "CHỌN CHẾ ĐỘ", 510, 352, main_r - 34, 382, th.muted, DT_RIGHT);
 
                 let start = page * per_page;
                 for (idx, (exe, mode)) in combined.iter().skip(start).take(per_page).enumerate() {
-                    let y = 374 + idx as i32 * 41 + y_off;
+                    let y = 388 + idx as i32 * 42 + y_off;
                     if idx % 2 == 1 {
                         draw_round_box(mem, 30, y, main_r - 18, y + 38, 6, th.subtle, None);
                     }
@@ -1106,14 +1330,14 @@ unsafe fn paint(hwnd: HWND) {
                         AppMode::En => th.muted,
                         AppMode::Vi => th.green,
                     };
-                    draw_dot(mem, 46, y + 19, dot_c);
+                    aa_dot(px, w, h, 46.0, (y + 19) as f32, 4.5, dot_c);
                     SelectObject(mem, f_label);
                     draw_text(mem, exe, 62, y, 480, y + 38, th.text, DT_LEFT);
 
                     let btns = [
-                        (AppMode::Vi, "VI", 522, 578, th.green_soft, th.green_text),
-                        (AppMode::En, "EN", 586, 642, th.hover, th.text_2),
-                        (AppMode::Game, "GAME", 650, 728, th.amber_soft, th.amber_text),
+                        (AppMode::Vi, "VI", 548, 606, th.green_soft, th.green_text),
+                        (AppMode::En, "EN", 614, 672, th.hover, th.text),
+                        (AppMode::Game, "GAME", 680, 760, th.amber_soft, th.amber_text),
                     ];
                     SelectObject(mem, f_btn);
                     for (target, lbl, bl, br, act_bg, act_fg) in btns {
@@ -1152,28 +1376,41 @@ unsafe fn paint(hwnd: HWND) {
             Tab::Macros => {
                 draw_round_box(mem, 16, 236, main_r, 654, 10, th.surface, Some(th.border));
                 SelectObject(mem, f_title);
-                draw_text(mem, "Bảng gõ tắt (Macro)", 34, 234, 380, 264, th.text, DT_LEFT);
+                draw_text(mem, "Bảng gõ tắt (Macro)", 34, 248, 380, 278, th.text, DT_LEFT);
 
-                let mm_fill = if hover == Some(Action::MergeDefaultMacros) { th.accent_soft } else { th.subtle };
-                draw_round_box(mem, 558, 234, main_r - 18, 266, 7, mm_fill, Some(th.accent));
+                let mm_fill = if hover == Some(Action::MergeDefaultMacros) {
+                    th.accent_soft
+                } else {
+                    th.subtle
+                };
+                draw_round_box(mem, 588, 248, main_r - 18, 280, 7, mm_fill, Some(th.border_strong));
                 SelectObject(mem, f_btn);
-                draw_text(mem, "Nạp 16 macro mẫu", 558, 234, main_r - 18, 266, th.accent, DT_CENTER);
-                push_hit(&mut hits, 558, 234, main_r - 18, 266, Action::MergeDefaultMacros);
+                draw_text(mem, "Nạp 16 macro mẫu", 588, 248, main_r - 18, 280, th.text, DT_CENTER);
+                push_hit(&mut hits, 588, 248, main_r - 18, 280, Action::MergeDefaultMacros);
 
+                // Nhãn hướng dẫn ô nhập trực tiếp
                 SelectObject(mem, f_small);
-                draw_text(
+                draw_text(mem, "Từ khóa (vd: tks)", 34, 286, 194, 306, th.muted, DT_LEFT);
+                draw_text(mem, "Nội dung mở rộng (vd: cảm ơn bạn)", 206, 286, 650, 306, th.muted, DT_LEFT);
+
+                // Nút + Thêm (ngay cạnh 2 ô EDIT thật)
+                let add_hov = hover == Some(Action::SubmitMacroFromInputs);
+                draw_round_box(
                     mem,
-                    "Gõ từ khóa rồi nhấn Space để tự thay thế. Mở config.toml để tự thêm không giới hạn.",
-                    34,
-                    266,
+                    662,
+                    306,
                     main_r - 18,
-                    286,
-                    th.muted,
-                    DT_LEFT,
+                    342,
+                    7,
+                    if add_hov { th.hover } else { th.surface },
+                    Some(th.border_strong),
                 );
+                SelectObject(mem, f_btn);
+                draw_text(mem, "+ Thêm", 662, 306, main_r - 18, 342, th.text, DT_CENTER);
+                push_hit(&mut hits, 662, 306, main_r - 18, 342, Action::SubmitMacroFromInputs);
 
                 let items: Vec<(&String, &String)> = snap.cfg.macros.iter().collect();
-                let per_page = 7usize;
+                let per_page = 6usize;
                 let total_pages = (items.len().max(1) + per_page - 1) / per_page;
                 let mut page = MACROS_PAGE.get();
                 if page >= total_pages {
@@ -1181,62 +1418,76 @@ unsafe fn paint(hwnd: HWND) {
                     MACROS_PAGE.set(page);
                 }
 
+                draw_round_box(mem, 30, 354, main_r - 18, 384, 6, th.bg, None);
                 SelectObject(mem, f_small);
+                draw_text(mem, "TỪ KHÓA", 46, 354, 190, 384, th.muted, DT_LEFT);
+                draw_text(mem, "NỘI DUNG MỞ RỘNG", 214, 354, 560, 384, th.muted, DT_LEFT);
                 draw_text(
                     mem,
-                    &format!("Trang {}/{}  ({} macro)", page + 1, total_pages, items.len()),
-                    500,
-                    294,
-                    656,
-                    324,
+                    &format!("Trang {}/{}", page + 1, total_pages),
+                    560,
+                    354,
+                    686,
+                    384,
                     th.muted,
                     DT_RIGHT,
                 );
-                draw_round_box(mem, 666, 294, 706, 324, 6, th.subtle, Some(th.border));
-                draw_text(mem, "‹", 666, 294, 706, 324, th.text, DT_CENTER);
-                push_hit(&mut hits, 666, 294, 706, 324, Action::MacrosPrevPage);
-                draw_round_box(mem, 712, 294, main_r - 18, 324, 6, th.subtle, Some(th.border));
-                draw_text(mem, "›", 712, 294, main_r - 18, 324, th.text, DT_CENTER);
-                push_hit(&mut hits, 712, 294, main_r - 18, 324, Action::MacrosNextPage);
-
-                draw_round_box(mem, 30, 332, main_r - 18, 362, 6, th.bg, None);
-                SelectObject(mem, f_small);
-                draw_text(mem, "TỪ KHÓA", 46, 332, 200, 362, th.muted, DT_LEFT);
-                draw_text(mem, "KẾT QUẢ MỞ RỘNG", 230, 332, main_r - 24, 362, th.muted, DT_LEFT);
+                draw_round_box(mem, 696, 356, 738, 382, 5, th.surface, Some(th.border));
+                draw_text(mem, "‹", 696, 356, 738, 382, th.text, DT_CENTER);
+                push_hit(&mut hits, 696, 356, 738, 382, Action::MacrosPrevPage);
+                draw_round_box(mem, 744, 356, main_r - 18, 382, 5, th.surface, Some(th.border));
+                draw_text(mem, "›", 744, 356, main_r - 18, 382, th.text, DT_CENTER);
+                push_hit(&mut hits, 744, 356, main_r - 18, 382, Action::MacrosNextPage);
 
                 let start = page * per_page;
                 for (idx, (k, v)) in items.iter().skip(start).take(per_page).enumerate() {
-                    let y = 368 + idx as i32 * 36 + y_off;
+                    let y = 392 + idx as i32 * 40 + y_off;
                     if idx % 2 == 1 {
-                        draw_round_box(mem, 30, y, main_r - 18, y + 34, 5, th.subtle, None);
+                        draw_round_box(mem, 30, y, main_r - 18, y + 36, 6, th.subtle, None);
                     }
                     SelectObject(mem, f_label);
-                    draw_text(mem, k, 46, y, 190, y + 34, th.accent, DT_LEFT);
-                    draw_text(mem, "→", 190, y, 222, y + 34, th.muted, DT_CENTER);
-                    draw_text(mem, v, 230, y, main_r - 24, y + 34, th.text, DT_LEFT);
+                    draw_text(mem, k, 46, y, 180, y + 36, th.accent, DT_LEFT);
+                    draw_text(mem, "→", 180, y, 210, y + 36, th.muted, DT_CENTER);
+                    draw_text(mem, v, 214, y, main_r - 86, y + 36, th.text, DT_LEFT);
+
+                    let del_act = Action::RemoveMacro((*k).clone());
+                    let del_hov = hover.as_ref() == Some(&del_act);
+                    draw_round_box(
+                        mem,
+                        main_r - 78,
+                        y + 5,
+                        main_r - 26,
+                        y + 31,
+                        6,
+                        if del_hov { th.red_soft } else { th.surface },
+                        Some(if del_hov { th.red_border } else { th.border }),
+                    );
+                    SelectObject(mem, f_small);
+                    draw_text(
+                        mem,
+                        "Xóa",
+                        main_r - 78,
+                        y + 5,
+                        main_r - 26,
+                        y + 31,
+                        if del_hov { th.red } else { th.muted },
+                        DT_CENTER,
+                    );
+                    push_hit(&mut hits, main_r - 78, y + 5, main_r - 26, y + 31, del_act);
                 }
             }
             Tab::Convert => {
                 draw_round_box(mem, 16, 236, main_r, 654, 10, th.surface, Some(th.border));
                 SelectObject(mem, f_title);
-                draw_text(
-                    mem,
-                    "Chuyển mã & Chuẩn hóa Clipboard",
-                    34,
-                    234,
-                    500,
-                    264,
-                    th.text,
-                    DT_LEFT,
-                );
+                draw_text(mem, "Chuyển mã & Chuẩn hóa Clipboard", 34, 248, 520, 278, th.text, DT_LEFT);
                 SelectObject(mem, f_small);
                 draw_text(
                     mem,
                     "Copy văn bản (Ctrl+C), sau đó nhấn 1 nút bên dưới để chuyển đổi trực tiếp trong Clipboard.",
                     34,
-                    264,
+                    278,
                     main_r - 18,
-                    284,
+                    298,
                     th.muted,
                     DT_LEFT,
                 );
@@ -1252,160 +1503,161 @@ unsafe fn paint(hwnd: HWND) {
                     ("Unicode → TCVN3 (ABC)", "Xuất sang bảng mã .VnTime cũ", Action::ConvertUnicodeToTcvn3, th.indigo),
                 ];
 
-                let cw = 352;
-                let ch = 68;
+                let cw = 368;
+                let ch = 70;
                 for (idx, (title, sub, action, dot)) in actions.iter().enumerate() {
                     let col = (idx % 2) as i32;
                     let row = (idx / 2) as i32;
-                    let l = 34 + col * (cw + 14);
-                    let t = 294 + row * (ch + 10) + y_off;
+                    let l = 34 + col * (cw + 16);
+                    let t = 308 + row * (ch + 10) + y_off;
                     let r = l + cw;
                     let b = t + ch;
                     let fill = if hover.as_ref() == Some(action) {
-                        th.accent_soft
+                        th.hover
                     } else {
                         th.subtle
                     };
                     let bdr = if hover.as_ref() == Some(action) {
-                        th.accent
+                        th.border_strong
                     } else {
                         th.border
                     };
                     draw_round_box(mem, l, t, r, b, 8, fill, Some(bdr));
-                    draw_dot(mem, l + 18, t + 24, *dot);
+                    aa_dot(px, w, h, (l + 18) as f32, (t + 25) as f32, 4.5, *dot);
                     SelectObject(mem, f_label);
-                    draw_text(mem, title, l + 34, t + 8, r - 14, t + 36, th.text, DT_LEFT);
+                    draw_text(mem, title, l + 34, t + 9, r - 14, t + 37, th.text, DT_LEFT);
                     SelectObject(mem, f_small);
-                    draw_text(mem, sub, l + 34, t + 36, r - 14, t + 60, th.muted, DT_LEFT);
+                    draw_text(mem, sub, l + 34, t + 37, r - 14, t + 61, th.muted, DT_LEFT);
                     push_hit(&mut hits, l, t, r, b, action.clone());
                 }
 
                 if let Some(ref st_msg) = snap.clipboard_status {
-                    draw_round_box(mem, 34, 602, main_r - 20, 628, 7, th.green_soft, Some(th.green));
+                    draw_round_box(mem, 34, 622, main_r - 20, 646, 7, th.green_soft, Some(th.green));
                     SelectObject(mem, f_small);
-                    draw_text(mem, st_msg, 48, 602, main_r - 30, 628, th.green_text, DT_LEFT);
+                    draw_text(mem, st_msg, 48, 622, main_r - 30, 646, th.green_text, DT_LEFT);
                 }
             }
             Tab::Settings => {
                 draw_round_box(mem, 16, 236, main_r, 654, 10, th.surface, Some(th.border));
                 SelectObject(mem, f_title);
-                draw_text(mem, "Cài đặt hệ thống", 34, 234, 360, 264, th.text, DT_LEFT);
-
-                SelectObject(mem, f_label);
-                draw_text(mem, "Kiểu gõ", 34, 290, 220, 328, th.text, DT_LEFT);
-                let methods = [
-                    (InputMethod::Telex, "Telex", 250, 352),
-                    (InputMethod::SimpleTelex, "Simple Telex", 362, 514),
-                    (InputMethod::Vni, "VNI", 524, 624),
-                    (InputMethod::Viqr, "VIQR", 634, 748),
-                ];
-                SelectObject(mem, f_btn);
-                for (m, lbl, l, r) in methods {
-                    let act = snap.cfg.input_method == m;
-                    draw_round_box(
-                        mem,
-                        l,
-                        290,
-                        r,
-                        328,
-                        7,
-                        if act { th.accent } else { th.subtle },
-                        Some(if act { th.accent } else { th.border }),
-                    );
-                    draw_text(mem, lbl, l, 290, r, 328, if act { th.white } else { th.text_2 }, DT_CENTER);
-                    push_hit(&mut hits, l, 290, r, 328, Action::SetMethod(m));
-                }
-
-                SelectObject(mem, f_label);
-                draw_text(mem, "Phím tắt chuyển VI / EN", 34, 356, 280, 394, th.text, DT_LEFT);
-                let hks = [
-                    (Hotkey::AltZ, "Alt+Z", 340, 470),
-                    (Hotkey::CtrlShift, "Ctrl+Shift", 480, 610),
-                    (Hotkey::CapsLock, "CapsLock", 620, 748),
-                ];
-                SelectObject(mem, f_btn);
-                for (hk, lbl, l, r) in hks {
-                    let act = snap.cfg.hotkey == hk;
-                    draw_round_box(
-                        mem,
-                        l,
-                        356,
-                        r,
-                        394,
-                        7,
-                        if act { th.accent } else { th.subtle },
-                        Some(if act { th.accent } else { th.border }),
-                    );
-                    draw_text(mem, lbl, l, 356, r, 394, if act { th.white } else { th.text_2 }, DT_CENTER);
-                    push_hit(&mut hits, l, 356, r, 394, Action::SetHotkey(hk));
-                }
-
-                SelectObject(mem, f_label);
-                draw_text(mem, "Độ trễ Game Mode", 34, 422, 280, 450, th.text, DT_LEFT);
+                draw_text(mem, "Cài đặt hệ thống", 34, 248, 360, 278, th.text, DT_LEFT);
                 SelectObject(mem, f_small);
-                draw_text(mem, "Khuyên dùng 4-8ms cho FC Online / FIFA / Valorant", 34, 450, 340, 470, th.muted, DT_LEFT);
-                let delays = [
-                    (0u32, "0 ms", 340, 434),
-                    (4u32, "4 ms", 444, 538),
-                    (8u32, "8 ms", 548, 642),
-                    (15u32, "15 ms", 652, 748),
-                ];
+                draw_text(
+                    mem,
+                    "Phong cách segmented control phẳng kiểu Argus — êm mắt, lưu tức thì",
+                    34,
+                    278,
+                    600,
+                    298,
+                    th.muted,
+                    DT_LEFT,
+                );
+
+                // Row 1: Giao diện (Sáng / Tối / Theo hệ thống)
+                draw_round_box(mem, 34, 310, main_r - 24, 368, 8, th.subtle, Some(th.border));
+                SelectObject(mem, f_label);
+                draw_text(mem, "Giao diện", 50, 310, 250, 368, th.text, DT_LEFT);
+                draw_round_box(mem, 370, 320, main_r - 38, 358, 8, th.track, None);
                 SelectObject(mem, f_btn);
-                for (d, lbl, l, r) in delays {
-                    let act = snap.cfg.game_delay_ms == d;
-                    draw_round_box(
-                        mem,
-                        l,
-                        424,
-                        r,
-                        462,
-                        7,
-                        if act { th.amber } else { th.subtle },
-                        Some(if act { th.amber } else { th.border }),
-                    );
-                    draw_text(mem, lbl, l, 424, r, 462, if act { th.white } else { th.text_2 }, DT_CENTER);
-                    push_hit(&mut hits, l, 424, r, 462, Action::SetGameDelay(d));
+                let themes = [
+                    (ThemeMode::System, "Theo Windows", 374, 514),
+                    (ThemeMode::Light, "Sáng", 518, 636),
+                    (ThemeMode::Dark, "Tối", 640, main_r - 42),
+                ];
+                for (tm, lbl, l, r) in themes {
+                    draw_segment_button(mem, l, 323, r, 355, lbl, snap.cfg.theme == tm, hover == Some(Action::SetTheme(tm)), th);
+                    push_hit(&mut hits, l, 323, r, 355, Action::SetTheme(tm));
                 }
 
-                draw_line(mem, 34, 498, main_r - 24, 498, th.border, 1);
+                // Row 2: Kiểu gõ
+                draw_round_box(mem, 34, 378, main_r - 24, 436, 8, th.subtle, Some(th.border));
+                SelectObject(mem, f_label);
+                draw_text(mem, "Kiểu gõ", 50, 378, 250, 436, th.text, DT_LEFT);
+                draw_round_box(mem, 286, 388, main_r - 38, 426, 8, th.track, None);
+                SelectObject(mem, f_btn);
+                let methods = [
+                    (InputMethod::Telex, "Telex", 290, 392),
+                    (InputMethod::SimpleTelex, "Simple Telex", 396, 536),
+                    (InputMethod::Vni, "VNI", 540, 648),
+                    (InputMethod::Viqr, "VIQR", 652, main_r - 42),
+                ];
+                for (m, lbl, l, r) in methods {
+                    draw_segment_button(mem, l, 391, r, 423, lbl, snap.cfg.input_method == m, hover == Some(Action::SetMethod(m)), th);
+                    push_hit(&mut hits, l, 391, r, 423, Action::SetMethod(m));
+                }
+
+                // Row 3: Phím tắt
+                draw_round_box(mem, 34, 446, main_r - 24, 504, 8, th.subtle, Some(th.border));
+                SelectObject(mem, f_label);
+                draw_text(mem, "Phím tắt VI / EN", 50, 446, 260, 504, th.text, DT_LEFT);
+                draw_round_box(mem, 370, 456, main_r - 38, 494, 8, th.track, None);
+                SelectObject(mem, f_btn);
+                let hks = [
+                    (Hotkey::AltZ, "Alt+Z", 374, 498),
+                    (Hotkey::CtrlShift, "Ctrl+Shift", 502, 636),
+                    (Hotkey::CapsLock, "CapsLock", 640, main_r - 42),
+                ];
+                for (hk, lbl, l, r) in hks {
+                    draw_segment_button(mem, l, 459, r, 491, lbl, snap.cfg.hotkey == hk, hover == Some(Action::SetHotkey(hk)), th);
+                    push_hit(&mut hits, l, 459, r, 491, Action::SetHotkey(hk));
+                }
+
+                // Row 4: Độ trễ Game Mode
+                draw_round_box(mem, 34, 514, main_r - 24, 572, 8, th.subtle, Some(th.border));
+                SelectObject(mem, f_label);
+                draw_text(mem, "Độ trễ Game Mode", 50, 514, 280, 572, th.text, DT_LEFT);
+                draw_round_box(mem, 370, 524, main_r - 38, 562, 8, th.track, None);
+                SelectObject(mem, f_btn);
+                let delays = [
+                    (0u32, "0 ms", 374, 466),
+                    (4u32, "4 ms", 470, 564),
+                    (8u32, "8 ms", 568, 662),
+                    (15u32, "15 ms", 666, main_r - 42),
+                ];
+                for (d, lbl, l, r) in delays {
+                    draw_segment_button(mem, l, 527, r, 559, lbl, snap.cfg.game_delay_ms == d, hover == Some(Action::SetGameDelay(d)), th);
+                    push_hit(&mut hits, l, 527, r, 559, Action::SetGameDelay(d));
+                }
+
+                // Footer buttons
                 draw_round_box(
                     mem,
                     34,
-                    524,
+                    590,
                     224,
-                    568,
+                    632,
                     8,
                     if hover == Some(Action::OpenConfig) { th.hover } else { th.subtle },
                     Some(th.border),
                 );
-                draw_text(mem, "Mở config.toml", 34, 524, 224, 568, th.text, DT_CENTER);
-                push_hit(&mut hits, 34, 524, 224, 568, Action::OpenConfig);
+                draw_text(mem, "Mở config.toml", 34, 590, 224, 632, th.text, DT_CENTER);
+                push_hit(&mut hits, 34, 590, 224, 632, Action::OpenConfig);
 
                 draw_round_box(
                     mem,
                     238,
-                    524,
+                    590,
                     428,
-                    568,
+                    632,
                     8,
                     if hover == Some(Action::ReloadConfig) { th.hover } else { th.subtle },
                     Some(th.border),
                 );
-                draw_text(mem, "Tải lại cấu hình", 238, 524, 428, 568, th.text, DT_CENTER);
-                push_hit(&mut hits, 238, 524, 428, 568, Action::ReloadConfig);
+                draw_text(mem, "Tải lại cấu hình", 238, 590, 428, 632, th.text, DT_CENTER);
+                push_hit(&mut hits, 238, 590, 428, 632, Action::ReloadConfig);
             }
             Tab::Guide => {
                 draw_round_box(mem, 16, 236, main_r, 654, 10, th.surface, Some(th.border));
                 SelectObject(mem, f_title);
-                draw_text(mem, "Hướng dẫn sử dụng nhanh", 34, 234, 460, 266, th.text, DT_LEFT);
+                draw_text(mem, "Hướng dẫn sử dụng nhanh", 34, 248, 460, 278, th.text, DT_LEFT);
                 SelectObject(mem, f_small);
                 draw_text(
                     mem,
-                    "Tóm tắt cách dùng các tính năng chính của vnkey-rs v0.6.0",
+                    "Tóm tắt cách dùng các tính năng chính của vnkey-rs v0.8.0",
                     34,
-                    264,
+                    278,
                     main_r - 20,
-                    286,
+                    298,
                     th.muted,
                     DT_LEFT,
                 );
@@ -1414,34 +1666,34 @@ unsafe fn paint(hwnd: HWND) {
                     (
                         th.accent,
                         "1. Tự tắt tiếng Việt khi mở VS Code / IDE",
-                        "Vào tab \"Ứng dụng & Game\" → bấm \"Khôi phục mặc định\" để đưa code.exe, cursor.exe, powershell.exe về nhóm EN. Khi bấm vào VS Code, vnkey-rs sẽ tự chuyển sang E.",
+                        "Tab \"Ứng dụng & Game\" mặc định hiển thị các app đang chạy. Bấm EN ngay trên code.exe để tự tắt tiếng Việt khi vào VS Code.",
                     ),
                     (
                         th.amber,
                         "2. Chat có dấu trong Game (FC Online, FIFA, Val, CS2...)",
-                        "Khi mở game trong danh sách GAME, app tự bật Game Mode: giữ nguyên phím W đơn để di chuyển (chỉ uw→ư, aw→ă, ow→ơ) và gửi phím chậm (4–8ms) để tránh mất chữ.",
+                        "Đánh dấu GAME cho game đang chạy: giữ phím W đơn để di chuyển (uw→ư, aw→ă, ow→ơ) và gửi phím chậm (4–8ms) tránh mất chữ.",
                     ),
                     (
                         th.cyan,
-                        "3. Gõ hết từ rồi mới gõ dấu (chuẩn Telex / Simple Telex)",
-                        "Đã tối ưu thứ tự dấu: nuawx / nuaxw → nữa; uuw / luuw → ưu / lưu; cuuws → cứu; huuwx → hữu. Khuyên dùng \"Simple Telex\" hoặc tắt \"Gõ W đơn thành ư\".",
+                        "3. Gõ hết từ rồi mới gõ dấu (Telex / Simple Telex)",
+                        "Đã fix: nuawx / nuaxw → nữa; uuw / luuw → ưu / lưu; cuuws → cứu; huuwx → hữu. Khuyên dùng Simple Telex khi chơi game.",
                     ),
                     (
                         th.green,
-                        "4. Gõ tắt (Macro) & Chuyển mã Clipboard",
-                        "Vào tab \"Gõ tắt\" → bấm \"Nạp 16 macro mẫu\" rồi gõ ko + Space → không. Ở tab \"Chuyển mã\": copy văn bản (Ctrl+C) rồi nhấn nút để bỏ dấu, đổi hoa/thường, VNI, TCVN3.",
+                        "4. Tự thêm/xóa Gõ tắt (Macro) ngay trên app",
+                        "Vào tab \"Gõ tắt\": gõ từ khóa + nội dung mở rộng rồi nhấn \"+ Thêm\". Gõ từ khóa + Space để tự mở rộng. Nhấn \"Xóa\" để gỡ.",
                     ),
                     (
                         th.rose,
-                        "5. Phím tắt & Quyền Administrator",
-                        "Nhấn Alt+Z (đổi được sang Ctrl+Shift hoặc CapsLock ở tab Cài đặt) hoặc click trái icon ở khay hệ thống. Nếu game chạy quyền Admin, hãy Run as administrator vnkey-rs.exe.",
+                        "5. Phím tắt, Giao diện & Quyền Administrator",
+                        "Nhấn Alt+Z (đổi ở tab Cài đặt) hoặc click trái icon khay. Có thể chọn Giao diện Theo Windows / Sáng / Tối trực tiếp trong app.",
                     ),
                 ];
 
                 for (i, (dot, heading, body)) in guides.iter().enumerate() {
-                    let y = 296 + i as i32 * 64 + y_off;
+                    let y = 308 + i as i32 * 65 + y_off;
                     draw_round_box(mem, 30, y, main_r - 18, y + 58, 8, th.subtle, Some(th.border));
-                    draw_dot(mem, 48, y + 18, *dot);
+                    aa_dot(px, w, h, 48.0, (y + 18) as f32, 4.5, *dot);
                     SelectObject(mem, f_label);
                     draw_text(mem, heading, 64, y + 4, main_r - 30, y + 30, th.text, DT_LEFT);
                     SelectObject(mem, f_small);
@@ -1452,33 +1704,33 @@ unsafe fn paint(hwnd: HWND) {
 
         // ─── 5. RIGHT INSPECTOR SIDEBAR ───
         draw_round_box(mem, side_l, 236, WIN_W - 16, 654, 10, th.surface, Some(th.border));
-        draw_dot(mem, side_l + 22, 248, th.accent);
+        aa_dot(px, w, h, (side_l + 22) as f32, 262.0, 5.0, th.accent);
         SelectObject(mem, f_title);
-        draw_text(mem, "Thông tin nhanh", side_l + 36, 232, WIN_W - 28, 264, th.text, DT_LEFT);
-        draw_line(mem, side_l + 16, 272, WIN_W - 32, 272, th.border, 1);
+        draw_text(mem, "Thông tin nhanh", side_l + 36, 246, WIN_W - 28, 278, th.text, DT_LEFT);
+        draw_line(mem, side_l + 16, 286, WIN_W - 32, 286, th.border, 1);
 
-        draw_round_box(mem, side_l + 16, 286, WIN_W - 32, 392, 8, th.subtle, Some(th.border));
+        draw_round_box(mem, side_l + 16, 298, WIN_W - 32, 404, 8, th.subtle, Some(th.border));
         SelectObject(mem, f_small);
-        draw_text(mem, "Chống lỗi ưu / nữa / W game", side_l + 28, 296, WIN_W - 40, 318, th.amber_text, DT_LEFT);
-        draw_text(mem, "• uu + w → ưu (không ra uư)", side_l + 28, 318, WIN_W - 40, 338, th.text_2, DT_LEFT);
-        draw_text(mem, "• nua + w + x → nữa", side_l + 28, 338, WIN_W - 40, 358, th.text_2, DT_LEFT);
-        draw_text(mem, "• W đơn giữ nguyên w game", side_l + 28, 358, WIN_W - 40, 378, th.text_2, DT_LEFT);
+        draw_text(mem, "Chống lỗi ưu / nữa / W game", side_l + 28, 308, WIN_W - 40, 330, th.amber_text, DT_LEFT);
+        draw_text(mem, "• uu + w → ưu (không ra uư)", side_l + 28, 330, WIN_W - 40, 350, th.text_2, DT_LEFT);
+        draw_text(mem, "• nua + w + x → nữa", side_l + 28, 350, WIN_W - 40, 370, th.text_2, DT_LEFT);
+        draw_text(mem, "• W đơn giữ nguyên w game", side_l + 28, 370, WIN_W - 40, 390, th.text_2, DT_LEFT);
 
-        let theme_label = if snap.is_light_theme {
-            "Hệ thống: Sáng"
-        } else {
-            "Hệ thống: Tối"
+        let theme_label = match snap.cfg.theme {
+            ThemeMode::System => if snap.is_light_theme { "Hệ thống: Sáng" } else { "Hệ thống: Tối" },
+            ThemeMode::Light => "Thủ công: Sáng",
+            ThemeMode::Dark => "Thủ công: Tối",
         };
         let specs = [
-            ("Engine", "vnkey-rs v0.7.0 (Rust)", th.cyan),
+            ("Engine", "vnkey-rs v0.8.0 (Rust)", th.cyan),
             ("Giao diện", theme_label, th.accent),
-            ("Hook", "Win32 WH_KEYBOARD_LL", th.indigo),
+            ("Phông chữ", "Segoe UI Variable", th.indigo),
             ("App active", exe_disp, th.amber),
         ];
         for (i, (k, v, dot)) in specs.iter().enumerate() {
-            let y = 408 + i as i32 * 46;
+            let y = 420 + i as i32 * 46;
             draw_round_box(mem, side_l + 16, y, side_l + 44, y + 28, 6, th.bg, None);
-            draw_dot(mem, side_l + 30, y + 14, *dot);
+            aa_dot(px, w, h, (side_l + 30) as f32, (y + 14) as f32, 4.5, *dot);
             SelectObject(mem, f_small);
             draw_text(mem, k, side_l + 52, y - 4, WIN_W - 28, y + 14, th.muted, DT_LEFT);
             SelectObject(mem, f_btn);
@@ -1488,14 +1740,14 @@ unsafe fn paint(hwnd: HWND) {
         if let Some(ref cur_exe) = snap.last_exe {
             if cur_exe != "vnkey-rs.exe" {
                 SelectObject(mem, f_small);
-                draw_text(mem, "Đặt nhanh cho app:", side_l + 18, 580, WIN_W - 28, 598, th.muted, DT_LEFT);
-                draw_round_box(mem, side_l + 16, 600, side_l + 132, 626, 6, th.hover, Some(th.border));
-                draw_text(mem, "Ép EN", side_l + 16, 600, side_l + 132, 626, th.text_2, DT_CENTER);
-                push_hit(&mut hits, side_l + 16, 600, side_l + 132, 626, Action::SetAppMode(cur_exe.clone(), AppMode::En));
+                draw_text(mem, "Đặt nhanh cho app:", side_l + 18, 594, WIN_W - 28, 612, th.muted, DT_LEFT);
+                draw_round_box(mem, side_l + 16, 614, side_l + 132, 642, 6, th.hover, Some(th.border));
+                draw_text(mem, "Ép EN", side_l + 16, 614, side_l + 132, 642, th.text_2, DT_CENTER);
+                push_hit(&mut hits, side_l + 16, 614, side_l + 132, 642, Action::SetAppMode(cur_exe.clone(), AppMode::En));
 
-                draw_round_box(mem, side_l + 140, 600, WIN_W - 32, 626, 6, th.amber_soft, Some(th.amber));
-                draw_text(mem, "Game", side_l + 140, 600, WIN_W - 32, 626, th.amber_text, DT_CENTER);
-                push_hit(&mut hits, side_l + 140, 600, WIN_W - 32, 626, Action::SetAppMode(cur_exe.clone(), AppMode::Game));
+                draw_round_box(mem, side_l + 140, 614, WIN_W - 32, 642, 6, th.amber_soft, Some(th.amber));
+                draw_text(mem, "Game", side_l + 140, 614, WIN_W - 32, 642, th.amber_text, DT_CENTER);
+                push_hit(&mut hits, side_l + 140, 614, WIN_W - 32, 642, Action::SetAppMode(cur_exe.clone(), AppMode::Game));
             }
         }
 
@@ -1506,7 +1758,7 @@ unsafe fn paint(hwnd: HWND) {
         draw_text(
             mem,
             &format!(
-                "v0.7.0   ·   Uptime {}   ·   {} phím   ·   {} dấu   ·   Argus Theme",
+                "v0.8.0   ·   Uptime {}   ·   {} phím   ·   {} dấu   ·   SDF AA + Argus Theme",
                 format_uptime(snap.uptime_secs),
                 snap.keys_typed,
                 snap.transforms
@@ -1519,10 +1771,13 @@ unsafe fn paint(hwnd: HWND) {
             DT_LEFT,
         );
 
-        draw_dot(
-            mem,
-            WIN_W - 252,
-            WIN_H - 20,
+        aa_dot(
+            px,
+            w,
+            h,
+            (WIN_W - 252) as f32,
+            (WIN_H - 20) as f32,
+            4.5,
             if snap.effective_enabled {
                 th.green
             } else {
@@ -1621,6 +1876,7 @@ unsafe extern "system" fn ui_wnd_proc(
                         Action::SelectTab(t) => {
                             if ACTIVE_TAB.get() != t {
                                 ACTIVE_TAB.set(t);
+                                sync_macro_inputs(t);
                                 ANIM.with(|a| a.borrow_mut().tab_offset = 10.0);
                             }
                             start_anim(hwnd);
@@ -1645,6 +1901,19 @@ unsafe extern "system" fn ui_wnd_proc(
                         Action::MacrosNextPage => {
                             MACROS_PAGE.set(MACROS_PAGE.get().saturating_add(1));
                             InvalidateRect(hwnd, null(), 0);
+                        }
+                        Action::SubmitMacroFromInputs => {
+                            let k = read_edit_text(MACRO_KEY_EDIT.get());
+                            let v = read_edit_text(MACRO_VAL_EDIT.get());
+                            if !k.trim().is_empty() && !v.trim().is_empty() {
+                                if let Some(cb) = ON_ACTION.get() {
+                                    cb(Action::AddMacro(k, v));
+                                }
+                                let empty = to_wide("");
+                                SetWindowTextW(MACRO_KEY_EDIT.get(), empty.as_ptr());
+                                SetWindowTextW(MACRO_VAL_EDIT.get(), empty.as_ptr());
+                                InvalidateRect(hwnd, null(), 0);
+                            }
                         }
                         other => {
                             if let Some(cb) = ON_ACTION.get() {
