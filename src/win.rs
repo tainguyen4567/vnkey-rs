@@ -85,6 +85,9 @@ struct AppState {
     keys_typed: u64,
     transforms: u64,
     macros_used: u64,
+    /// Ring buffer 20 cột lưu cường độ gõ theo chu kỳ 3 giây để vẽ sparkline kiểu Argus
+    activity: [u32; 20],
+    last_bucket: u64,
     clipboard_status: Option<String>,
 }
 
@@ -181,6 +184,8 @@ pub fn run(cfg: Config) {
                 keys_typed: 0,
                 transforms: 0,
                 macros_used: 0,
+                activity: [0; 20],
+                last_bucket: 0,
                 clipboard_status: None,
             });
         });
@@ -239,6 +244,7 @@ fn snapshot_ui() -> UiSnapshot {
             transforms: st.transforms,
             macros_used: st.macros_used,
             uptime_secs: st.started_at.elapsed().as_secs(),
+            activity: st.activity,
             clipboard_status: st.clipboard_status.clone(),
         }
     })
@@ -866,6 +872,20 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
             let mut borrow = s.borrow_mut();
             let st = borrow.as_mut()?;
             st.keys_typed += 1;
+            let bucket = st.started_at.elapsed().as_secs() / 3;
+            if bucket > st.last_bucket {
+                let shift = ((bucket - st.last_bucket) as usize).min(20);
+                if shift >= 20 {
+                    st.activity = [0; 20];
+                } else {
+                    st.activity.rotate_left(shift);
+                    for slot in &mut st.activity[20 - shift..] {
+                        *slot = 0;
+                    }
+                }
+                st.last_bucket = bucket;
+            }
+            st.activity[19] = st.activity[19].saturating_add(1);
             if !st.effective_enabled {
                 st.engine.reset();
                 return None;

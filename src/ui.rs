@@ -112,6 +112,7 @@ pub struct UiSnapshot {
     pub transforms: u64,
     pub macros_used: u64,
     pub uptime_secs: u64,
+    pub activity: [u32; 20],
     pub clipboard_status: Option<String>,
 }
 
@@ -121,6 +122,8 @@ pub type ActionFn = fn(Action);
 struct AnimState {
     tab_l: f32,
     tab_r: f32,
+    tab_offset: f32,
+    hover_alpha: f32,
     switches: [f32; 8],
     initialized: bool,
     running: bool,
@@ -131,6 +134,8 @@ impl AnimState {
         Self {
             tab_l: 18.0,
             tab_r: 122.0,
+            tab_offset: 0.0,
+            hover_alpha: 0.0,
             switches: [0.0; 8],
             initialized: false,
             running: false,
@@ -201,9 +206,11 @@ unsafe fn step_anim(hwnd: HWND) {
         let targets = switch_targets(&snap.cfg);
 
         let mut still_moving = false;
+        let has_hover = HOVER_ACTION.with(|h| h.borrow().is_some());
+        let hover_target = if has_hover { 1.0f32 } else { 0.0f32 };
         ANIM.with(|a| {
             let mut st = a.borrow_mut();
-            let ease = 0.28f32;
+            let ease = 0.24f32;
 
             let dl = tl as f32 - st.tab_l;
             let dr = tr as f32 - st.tab_r;
@@ -214,6 +221,21 @@ unsafe fn step_anim(hwnd: HWND) {
             } else {
                 st.tab_l = tl as f32;
                 st.tab_r = tr as f32;
+            }
+
+            if st.tab_offset.abs() > 0.3 {
+                st.tab_offset *= 0.72;
+                still_moving = true;
+            } else {
+                st.tab_offset = 0.0;
+            }
+
+            let dh = hover_target - st.hover_alpha;
+            if dh.abs() > 0.02 {
+                st.hover_alpha += dh * 0.30;
+                still_moving = true;
+            } else {
+                st.hover_alpha = hover_target;
             }
 
             for i in 0..8 {
@@ -467,6 +489,35 @@ unsafe fn draw_dot(dc: HDC, cx: i32, cy: i32, color: COLORREF) {
     }
 }
 
+unsafe fn draw_sparkline(
+    dc: HDC,
+    x0: i32,
+    y_base: i32,
+    width: i32,
+    max_h: i32,
+    data: &[u32; 20],
+    color: COLORREF,
+) {
+    unsafe {
+        let max_val = data.iter().copied().max().unwrap_or(1).max(1) as f32;
+        let step = width as f32 / (data.len() - 1) as f32;
+        let pen = CreatePen(PS_SOLID as i32, 2, color);
+        let old_p = SelectObject(dc, pen);
+        for (i, &v) in data.iter().enumerate() {
+            let x = x0 + (i as f32 * step).round() as i32;
+            let h = ((v as f32 / max_val) * max_h as f32).round() as i32;
+            let y = y_base - h;
+            if i == 0 {
+                MoveToEx(dc, x, y, null_mut());
+            } else {
+                LineTo(dc, x, y);
+            }
+        }
+        SelectObject(dc, old_p);
+        DeleteObject(pen);
+    }
+}
+
 fn format_uptime(secs: u64) -> String {
     let h = secs / 3600;
     let m = (secs % 3600) / 60;
@@ -489,7 +540,7 @@ unsafe fn paint(hwnd: HWND) {
         let tab = ACTIVE_TAB.get();
         let hover = HOVER_ACTION.with(|h| h.borrow().clone());
 
-        let (tab_l, tab_r, sw_pos) = ANIM.with(|a| {
+        let (tab_l, tab_r, tab_off, hov_a, sw_pos) = ANIM.with(|a| {
             let mut st = a.borrow_mut();
             if !st.initialized {
                 let (tl, tr) = tab_bounds(tab);
@@ -498,7 +549,13 @@ unsafe fn paint(hwnd: HWND) {
                 st.switches = switch_targets(&snap.cfg);
                 st.initialized = true;
             }
-            (st.tab_l.round() as i32, st.tab_r.round() as i32, st.switches)
+            (
+                st.tab_l.round() as i32,
+                st.tab_r.round() as i32,
+                st.tab_offset.round() as i32,
+                st.hover_alpha,
+                st.switches,
+            )
         });
 
         let mut hits: Vec<HitRect> = Vec::with_capacity(64);
@@ -750,12 +807,18 @@ unsafe fn paint(hwnd: HWND) {
                 DT_LEFT,
             );
             draw_text(mem, sub, x0 + 16, 174, x1 - 12, 194, C_TEXT_2, DT_LEFT);
-            draw_line(mem, x0 + 16, 199, x1 - 16, 199, *dot_col, 2);
+            if i == 4 {
+                // Sparkline trực quan tốc độ gõ theo thời gian thực (giống biểu đồ Argus!)
+                draw_sparkline(mem, x0 + 16, 199, (x1 - x0) - 32, 18, &snap.activity, *dot_col);
+            } else {
+                draw_line(mem, x0 + 16, 199, x1 - 16, 199, *dot_col, 2);
+            }
         }
 
-        // ─── 4. MAIN AREA (y=214..612) ───
+        // ─── 4. MAIN AREA (y=214..612) — subtle slide-in offset ───
         let main_r = 740;
         let side_l = 754;
+        let y_off = tab_off;
 
         match tab {
             Tab::Overview => {
@@ -843,17 +906,24 @@ unsafe fn paint(hwnd: HWND) {
                     let r = l + card_w;
                     let b = t + card_h;
                     let fill = if hover.as_ref() == Some(action) {
-                        C_HOVER
+                        lerp_color(C_SUBTLE, C_HOVER, hov_a)
                     } else {
                         C_SUBTLE
                     };
-                    draw_round_box(mem, l, t, r, b, 8, fill, Some(C_BORDER));
-                    draw_dot(mem, l + 18, t + 26, *dot);
+                    let bdr = if hover.as_ref() == Some(action) {
+                        lerp_color(C_BORDER, C_BORDER_STRONG, hov_a)
+                    } else {
+                        C_BORDER
+                    };
+                    let t_anim = t + y_off;
+                    let b_anim = b + y_off;
+                    draw_round_box(mem, l, t_anim, r, b_anim, 8, fill, Some(bdr));
+                    draw_dot(mem, l + 18, t_anim + 26, *dot);
                     SelectObject(mem, f_label);
-                    draw_text(mem, title, l + 32, t + 10, r - 62, t + 38, C_TEXT, DT_LEFT);
+                    draw_text(mem, title, l + 32, t_anim + 10, r - 62, t_anim + 38, C_TEXT, DT_LEFT);
                     SelectObject(mem, f_small);
-                    draw_text(mem, sub, l + 32, t + 38, r - 62, t + 60, C_MUTED, DT_LEFT);
-                    draw_switch_anim(mem, r - 56, t + 24, sw_pos[*sw_i]);
+                    draw_text(mem, sub, l + 32, t_anim + 38, r - 62, t_anim + 60, C_MUTED, DT_LEFT);
+                    draw_switch_anim(mem, r - 56, t_anim + 24, sw_pos[*sw_i]);
                     push_hit(&mut hits, l, t, r, b, action.clone());
                 }
             }
@@ -1223,7 +1293,7 @@ unsafe fn paint(hwnd: HWND) {
         draw_text(mem, "• Tự bật cho FCO, Val, CS2, LoL...", side_l + 28, 350, WIN_W - 42, 370, C_TEXT_2, DT_LEFT);
 
         let specs = [
-            ("Engine", "vnkey-rs v0.3.1 (Rust)", C_CYAN),
+            ("Engine", "vnkey-rs v0.4.0 (Rust)", C_CYAN),
             ("Hook", "Win32 WH_KEYBOARD_LL", C_INDIGO),
             ("Bộ nhớ", "Siêu nhẹ (< 2 MB RAM)", C_GREEN),
             ("App active", exe_disp, C_AMBER),
@@ -1259,7 +1329,7 @@ unsafe fn paint(hwnd: HWND) {
         draw_text(
             mem,
             &format!(
-                "v0.3.1   ·   Uptime {}   ·   {} phím   ·   {} dấu",
+                "v0.4.0   ·   Uptime {}   ·   {} phím   ·   {} dấu",
                 format_uptime(snap.uptime_secs),
                 snap.keys_typed,
                 snap.transforms
@@ -1356,6 +1426,7 @@ unsafe extern "system" fn ui_wnd_proc(
                     }
                 });
                 if changed {
+                    start_anim(hwnd);
                     InvalidateRect(hwnd, null(), 0);
                 }
                 0
@@ -1370,7 +1441,10 @@ unsafe extern "system" fn ui_wnd_proc(
                 let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
                 if let Some(action) = hit_test(x, y) {
                     if let Action::SelectTab(t) = action {
-                        ACTIVE_TAB.set(t);
+                        if ACTIVE_TAB.get() != t {
+                            ACTIVE_TAB.set(t);
+                            ANIM.with(|a| a.borrow_mut().tab_offset = 10.0);
+                        }
                         start_anim(hwnd);
                     } else if let Some(cb) = ON_ACTION.get() {
                         cb(action);
