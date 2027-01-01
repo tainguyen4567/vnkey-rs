@@ -187,8 +187,17 @@ impl Engine {
     }
 
     /// Xử lý một ký tự in được người dùng vừa nhấn.
-    /// Trả về `Some(Edit)` nếu cần thay đổi văn bản trên màn hình.
+    /// `allow_standalone_w` truyền `false` trong Game Mode để tránh biến phím `w` thành `ư`.
     pub fn process_char(&mut self, ch: char, cfg: &Config) -> Option<Edit> {
+        self.process_char_ex(ch, cfg, cfg.standalone_w)
+    }
+
+    pub fn process_char_ex(
+        &mut self,
+        ch: char,
+        cfg: &Config,
+        allow_standalone_w: bool,
+    ) -> Option<Edit> {
         // Nếu người dùng vừa nhấn lại đúng phím biến đổi để undo (vd: aaa -> aa, ass -> as)
         if let Some((prev_key, prev_buf)) = self.last_undo_key.clone() {
             if prev_key.eq_ignore_ascii_case(&ch) {
@@ -224,7 +233,9 @@ impl Engine {
         }
 
         match cfg.input_method {
-            InputMethod::Telex => {
+            InputMethod::Telex | InputMethod::SimpleTelex => {
+                let enable_standalone_w =
+                    cfg.input_method == InputMethod::Telex && allow_standalone_w;
                 if let Some(tone) = telex_tone(lower) {
                     if can_apply_tone(&next, cfg.free_tone) {
                         transformed = apply_tone(&mut next, tone, cfg.modern_tone);
@@ -234,7 +245,8 @@ impl Engine {
                 } else if lower == 'd' {
                     transformed = apply_dd(&mut next);
                 } else if lower == 'w' {
-                    transformed = apply_telex_w(&mut next, ch.is_uppercase());
+                    transformed =
+                        apply_telex_w(&mut next, ch.is_uppercase(), enable_standalone_w);
                 } else if matches!(lower, 'a' | 'e' | 'o') {
                     transformed = apply_telex_hat(&mut next, lower);
                 }
@@ -435,7 +447,7 @@ fn apply_telex_hat(buf: &mut [char], lower: char) -> bool {
     false
 }
 
-fn apply_telex_w(buf: &mut Vec<char>, is_upper: bool) -> bool {
+fn apply_telex_w(buf: &mut Vec<char>, is_upper: bool, allow_standalone_w: bool) -> bool {
     // Nếu trước đó có uo -> ưu + ơ (vd: truowng -> trương, nguowif -> người)
     if apply_uo_horn(buf) {
         return true;
@@ -455,11 +467,13 @@ fn apply_telex_w(buf: &mut Vec<char>, is_upper: bool) -> bool {
             }
         }
     }
-    // w đứng riêng (hoặc sau phụ âm không có a/o/u) -> ư
-    let has_vowel = buf.iter().any(|&c| parse_vowel(c).is_some());
-    if !has_vowel {
-        buf.push(if is_upper { 'Ư' } else { 'ư' });
-        return true;
+    // w đứng riêng -> ư CHỈ KHI allow_standalone_w được bật (tránh lỗi phím W trong game!)
+    if allow_standalone_w {
+        let has_vowel = buf.iter().any(|&c| parse_vowel(c).is_some());
+        if !has_vowel {
+            buf.push(if is_upper { 'Ư' } else { 'ư' });
+            return true;
+        }
     }
     false
 }
@@ -659,7 +673,8 @@ mod tests {
 
     #[test]
     fn telex_basic_and_complex() {
-        let cfg = Config::default();
+        let mut cfg = Config::default();
+        cfg.standalone_w = true;
         assert_eq!(type_word("tieengs", &cfg), "tiếng");
         assert_eq!(type_word("vieetj", &cfg), "việt");
         assert_eq!(type_word("Vieetj", &cfg), "Việt");
@@ -670,6 +685,19 @@ mod tests {
         assert_eq!(type_word("gias", &cfg), "giá");
         assert_eq!(type_word("gif", &cfg), "gì");
         assert_eq!(type_word("w", &cfg), "ư");
+    }
+
+    #[test]
+    fn game_safe_standalone_w_disabled() {
+        let cfg = Config::default(); // standalone_w = false
+        assert_eq!(type_word("w", &cfg), "w");
+        assert_eq!(type_word("win", &cfg), "win");
+        assert_eq!(type_word("with", &cfg), "with");
+        assert_eq!(type_word("uw", &cfg), "ư");
+        assert_eq!(type_word("aw", &cfg), "ă");
+        assert_eq!(type_word("ow", &cfg), "ơ");
+        assert_eq!(type_word("nguowif", &cfg), "người");
+        assert_eq!(type_word("dduwowcj", &cfg), "được");
     }
 
     #[test]

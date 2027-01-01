@@ -4,9 +4,11 @@ use std::fs;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum InputMethod {
     Telex,
+    /// Telex chuẩn game: giữ nguyên chữ `w` đơn (chỉ `uw` -> `ư`, `aw` -> `ă`, `ow` -> `ơ`)
+    SimpleTelex,
     Vni,
     Viqr,
 }
@@ -36,6 +38,8 @@ pub struct Config {
     pub modern_tone: bool,
     pub free_tone: bool,
     pub spell_check: bool,
+    /// Cho phép gõ `w` đơn thành `ư` (tắt mặc định để không lỗi phím W khi chơi game / gõ tiếng Anh)
+    pub standalone_w: bool,
     pub macro_enabled: bool,
     pub auto_switch: bool,
     /// Tự động bật chế độ gửi phím từng ký tự với delay để gõ có dấu trong game (FC Online, FIFA...)
@@ -67,6 +71,7 @@ impl Default for Config {
             modern_tone: true,
             free_tone: true,
             spell_check: true,
+            standalone_w: false,
             macro_enabled: true,
             auto_switch: true,
             game_mode: true,
@@ -125,10 +130,11 @@ impl Config {
     }
 
     pub fn save(&self) -> std::io::Result<()> {
-        let header = "# Cấu hình vnkey-rs v0.2.0\n\
-                      # input_method: \"telex\" | \"vni\" | \"viqr\"\n\
+        let header = "# Cấu hình vnkey-rs v0.3.0\n\
+                      # input_method: \"telex\" | \"simple_telex\" | \"vni\" | \"viqr\"\n\
                       # hotkey: \"alt_z\" | \"ctrl_shift\" | \"caps_lock\"\n\
                       # modern_tone: true (oà, uý) | false (òa, úy)\n\
+                      # standalone_w: false (khuyên dùng để không lỗi phím W trong FC Online / FIFA)\n\
                       # game_apps: các game tự bật chế độ gửi phím từng ký tự (FC Online, FIFA...)\n\n";
         let body = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
         fs::write(Self::path(), format!("{header}{body}"))

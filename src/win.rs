@@ -57,15 +57,16 @@ const CF_UNICODETEXT: u32 = 13;
 const ID_OPEN_UI: usize = 1000;
 const ID_TOGGLE: usize = 1001;
 const ID_TELEX: usize = 1002;
-const ID_VNI: usize = 1003;
-const ID_VIQR: usize = 1004;
-const ID_MODERN_TONE: usize = 1005;
-const ID_AUTO_SWITCH: usize = 1006;
-const ID_GAME_MODE: usize = 1007;
-const ID_MACRO: usize = 1008;
-const ID_OPEN_CONFIG: usize = 1009;
-const ID_RELOAD_CONFIG: usize = 1010;
-const ID_EXIT: usize = 1011;
+const ID_SIMPLE_TELEX: usize = 1003;
+const ID_VNI: usize = 1004;
+const ID_VIQR: usize = 1005;
+const ID_MODERN_TONE: usize = 1006;
+const ID_AUTO_SWITCH: usize = 1007;
+const ID_GAME_MODE: usize = 1008;
+const ID_MACRO: usize = 1009;
+const ID_OPEN_CONFIG: usize = 1010;
+const ID_RELOAD_CONFIG: usize = 1011;
+const ID_EXIT: usize = 1012;
 
 struct AppState {
     cfg: Config,
@@ -385,6 +386,9 @@ fn handle_ui_action(action: UiAction) {
                         UiAction::ToggleModernTone => st.cfg.modern_tone = !st.cfg.modern_tone,
                         UiAction::ToggleFreeTone => st.cfg.free_tone = !st.cfg.free_tone,
                         UiAction::ToggleSpellCheck => st.cfg.spell_check = !st.cfg.spell_check,
+                        UiAction::ToggleStandaloneW => {
+                            st.cfg.standalone_w = !st.cfg.standalone_w;
+                        }
                         UiAction::ToggleAutoSwitch => {
                             st.cfg.auto_switch = !st.cfg.auto_switch;
                             recompute_mode(st);
@@ -516,6 +520,7 @@ unsafe fn update_tray_icon(hwnd: HWND, add: bool) {
             let st = borrow.as_ref().unwrap();
             let mode = match st.cfg.input_method {
                 InputMethod::Telex => "Telex",
+                InputMethod::SimpleTelex => "Simple Telex",
                 InputMethod::Vni => "VNI",
                 InputMethod::Viqr => "VIQR",
             };
@@ -865,8 +870,12 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
                 st.engine.reset();
                 return None;
             }
-            let edit = if ch.is_alphanumeric() || matches!(ch, '^' | '(' | '+' | '\'' | '`' | '?' | '~' | '.') {
-                st.engine.process_char(ch, &st.cfg)
+            let allow_standalone_w =
+                st.cfg.standalone_w && st.current_mode != AppMode::Game;
+            let edit = if ch.is_alphanumeric()
+                || matches!(ch, '^' | '(' | '+' | '\'' | '`' | '?' | '~' | '.')
+            {
+                st.engine.process_char_ex(ch, &st.cfg, allow_standalone_w)
             } else {
                 st.engine.process_boundary(&st.cfg)
             }?;
@@ -909,6 +918,7 @@ unsafe fn show_tray_menu(hwnd: HWND) {
         let t_open_ui = to_wide("Mở giao diện điều khiển");
         let t_toggle = to_wide("Bật tiếng Việt");
         let t_telex = to_wide("Kiểu gõ: Telex");
+        let t_simple_telex = to_wide("Kiểu gõ: Simple Telex (giữ W)");
         let t_vni = to_wide("Kiểu gõ: VNI");
         let t_viqr = to_wide("Kiểu gõ: VIQR");
         let t_modern = to_wide("Đặt dấu kiểu mới (oà, uý)");
@@ -924,6 +934,12 @@ unsafe fn show_tray_menu(hwnd: HWND) {
         AppendMenuW(menu, flag(enabled), ID_TOGGLE, t_toggle.as_ptr());
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         AppendMenuW(menu, flag(method == InputMethod::Telex), ID_TELEX, t_telex.as_ptr());
+        AppendMenuW(
+            menu,
+            flag(method == InputMethod::SimpleTelex),
+            ID_SIMPLE_TELEX,
+            t_simple_telex.as_ptr(),
+        );
         AppendMenuW(menu, flag(method == InputMethod::Vni), ID_VNI, t_vni.as_ptr());
         AppendMenuW(menu, flag(method == InputMethod::Viqr), ID_VIQR, t_viqr.as_ptr());
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
@@ -986,6 +1002,9 @@ unsafe extern "system" fn wnd_proc(
                     }
                     ID_TOGGLE => handle_ui_action(UiAction::ToggleEnabled),
                     ID_TELEX => handle_ui_action(UiAction::SetMethod(InputMethod::Telex)),
+                    ID_SIMPLE_TELEX => {
+                        handle_ui_action(UiAction::SetMethod(InputMethod::SimpleTelex))
+                    }
                     ID_VNI => handle_ui_action(UiAction::SetMethod(InputMethod::Vni)),
                     ID_VIQR => handle_ui_action(UiAction::SetMethod(InputMethod::Viqr)),
                     ID_MODERN_TONE => handle_ui_action(UiAction::ToggleModernTone),
