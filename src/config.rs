@@ -64,6 +64,8 @@ pub struct Config {
     pub fix_browser_bar: bool,
     pub hotkey: Hotkey,
     pub theme: ThemeMode,
+    /// Luôn tự yêu cầu quyền Administrator mỗi lần mở ứng dụng
+    pub run_as_admin: bool,
     /// Danh sách ứng dụng tự chuyển sang tiếng Anh
     pub english_apps: Vec<String>,
     /// Danh sách game tự bật chế độ Game (gửi Unicode chậm, tách từng phím)
@@ -93,6 +95,7 @@ impl Default for Config {
             fix_browser_bar: true,
             hotkey: Hotkey::AltZ,
             theme: ThemeMode::System,
+            run_as_admin: false,
             english_apps: vec![
                 "code.exe".to_string(),
                 "code - insiders.exe".to_string(),
@@ -216,7 +219,7 @@ impl Config {
     }
 
     pub fn save(&self) -> std::io::Result<()> {
-        let header = "# Cấu hình vnkey-rs v0.8.0\n\
+        let header = "# Cấu hình vnkey-rs v0.12.0\n\
                       # input_method: \"telex\" | \"simple_telex\" | \"vni\" | \"viqr\"\n\
                       # hotkey: \"alt_z\" | \"ctrl_shift\" | \"caps_lock\"\n\
                       # modern_tone: true (oà, uý) | false (òa, úy)\n\

@@ -159,16 +159,24 @@ unsafe fn set_startup_enabled(enable: bool) -> bool {
     }
 }
 
-unsafe fn relaunch_as_admin() {
+unsafe fn relaunch_as_admin(extra_arg: Option<&str>) -> bool {
     unsafe {
         if let Ok(exe) = std::env::current_exe() {
             let op = to_wide("runas");
             let file = to_wide(&exe.to_string_lossy());
-            let res = ShellExecuteW(null_mut(), op.as_ptr(), file.as_ptr(), null(), null(), SW_SHOWNORMAL);
-            if res as isize > 32 {
-                PostQuitMessage(0);
-            }
+            let params_w = extra_arg.map(to_wide);
+            let params_ptr = params_w.as_ref().map_or(null(), |v| v.as_ptr());
+            let res = ShellExecuteW(
+                null_mut(),
+                op.as_ptr(),
+                file.as_ptr(),
+                params_ptr,
+                null(),
+                SW_SHOWNORMAL,
+            );
+            return res as isize > 32;
         }
+        false
     }
 }
 
@@ -293,6 +301,14 @@ pub fn run(cfg: Config) {
         };
         let icon_en = create_letter_icon(b'E', 0x00_80_72_6B); // xám slate (BGR)
         let is_admin = check_is_admin();
+        // Nếu người dùng bật "Mỗi lần mở đều dùng quyền Admin", tự relaunch UAC (chỉ thử 1 lần)
+        let already_tried = std::env::args().any(|a| a == "--elevated-try");
+        if cfg.run_as_admin && !is_admin && !already_tried {
+            if relaunch_as_admin(Some("--elevated-try")) {
+                CloseHandle(mutex);
+                return;
+            }
+        }
 
         let enabled = cfg.enabled;
         let is_light_theme = read_system_light_theme();
@@ -507,9 +523,35 @@ fn handle_ui_action(action: UiAction) {
             }
             return;
         }
+        UiAction::ToggleRunAsAdmin => {
+            let mut need_elevate = false;
+            STATE.with(|s| {
+                if let Some(st) = s.borrow_mut().as_mut() {
+                    st.cfg.run_as_admin = !st.cfg.run_as_admin;
+                    let _ = st.cfg.save();
+                    if st.cfg.run_as_admin && !st.is_admin {
+                        need_elevate = true;
+                    }
+                    ui_hwnd = st.ui_hwnd;
+                }
+            });
+            if need_elevate {
+                unsafe {
+                    if relaunch_as_admin(Some("--elevated-try")) {
+                        PostQuitMessage(0);
+                    }
+                }
+            }
+            unsafe {
+                ui::refresh(ui_hwnd);
+            }
+            return;
+        }
         UiAction::RelaunchAdmin => {
             unsafe {
-                relaunch_as_admin();
+                if relaunch_as_admin(Some("--elevated-try")) {
+                    PostQuitMessage(0);
+                }
             }
             return;
         }

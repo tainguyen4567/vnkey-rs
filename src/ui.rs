@@ -31,7 +31,7 @@ const ANIM_TIMER_ID: usize = 1;
 
 const WIN_W: i32 = 1120;
 const WIN_H: i32 = 712;
-const APP_VERSION: &str = "v0.11.0";
+const APP_VERSION: &str = "v0.12.0";
 
 const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
     (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
@@ -178,6 +178,7 @@ pub enum Action {
     ToggleFixBrowser,
     ToggleMacro,
     ToggleStartup,
+    ToggleRunAsAdmin,
     RelaunchAdmin,
     OpenUrl(String),
     AddMacro(String, String),
@@ -232,7 +233,7 @@ struct AnimState {
     tab_r: f32,
     tab_offset: f32,
     hover_alpha: f32,
-    switches: [f32; 9],
+    switches: [f32; 10],
     /// 4 thanh trượt pill cho 4 segmented control trong tab Cài đặt (l, r)
     seg_l: [f32; 4],
     seg_r: [f32; 4],
@@ -247,7 +248,7 @@ impl AnimState {
             tab_r: 146.0,
             tab_offset: 0.0,
             hover_alpha: 0.0,
-            switches: [0.0; 9],
+            switches: [0.0; 10],
             seg_l: [374.0, 290.0, 374.0, 374.0],
             seg_r: [514.0, 392.0, 498.0, 466.0],
             initialized: false,
@@ -287,7 +288,7 @@ fn tab_bounds(tab: Tab) -> (i32, i32) {
     }
 }
 
-fn switch_targets(cfg: &Config, startup_enabled: bool) -> [f32; 9] {
+fn switch_targets(cfg: &Config, startup_enabled: bool) -> [f32; 10] {
     [
         if cfg.modern_tone { 1.0 } else { 0.0 },
         if cfg.free_tone { 1.0 } else { 0.0 },
@@ -298,6 +299,7 @@ fn switch_targets(cfg: &Config, startup_enabled: bool) -> [f32; 9] {
         if cfg.fix_browser_bar { 1.0 } else { 0.0 },
         if cfg.macro_enabled { 1.0 } else { 0.0 },
         if startup_enabled { 1.0 } else { 0.0 },
+        if cfg.run_as_admin { 1.0 } else { 0.0 },
     ]
 }
 
@@ -430,7 +432,7 @@ unsafe fn step_anim(hwnd: HWND) {
                 st.hover_alpha = hover_target;
             }
 
-            for i in 0..9 {
+            for i in 0..10 {
                 let d = targets[i] - st.switches[i];
                 if d.abs() > 0.01 {
                     st.switches[i] += d * 0.30;
@@ -1792,24 +1794,22 @@ unsafe fn paint(hwnd: HWND) {
                 aa_switch(px, w, h, 336.0, (r5 + 15) as f32, sw_pos[8], th);
                 push_hit(&mut hits, 34, 534, 396, 590, Action::ToggleStartup);
 
-                aa_round_rect(px, w, h, 410.0, r5 as f32, (main_r - 24) as f32, (r5 + 56) as f32, 8.0, th.subtle);
+                let adm_hov = hover == Some(Action::ToggleRunAsAdmin);
+                aa_round_rect(px, w, h, 410.0, r5 as f32, (main_r - 24) as f32, (r5 + 56) as f32, 8.0, if adm_hov { th.hover } else { th.subtle });
                 SelectObject(mem, f_icon);
-                draw_text(mem, "\u{E72E}", 420, r5, 450, r5 + 56, if snap.is_admin { th.green } else { th.red }, DT_CENTER);
+                draw_text(mem, "\u{E72E}", 420, r5, 450, r5 + 56, if snap.is_admin { th.green } else { th.accent }, DT_CENTER);
                 SelectObject(mem, f_label);
-                draw_text(mem, "Quyền Administrator", 454, r5 + 6, 650, r5 + 32, th.text, DT_LEFT);
+                draw_text(mem, "Luôn mở bằng Admin", 454, r5 + 6, 704, r5 + 32, th.text, DT_LEFT);
                 SelectObject(mem, f_small);
-                draw_text(mem, if snap.is_admin { "Đã chạy với quyền cao nhất" } else { "Cần Admin cho game/app quyền cao" }, 454, r5 + 30, 650, r5 + 50, th.muted, DT_LEFT);
-                if !snap.is_admin {
-                    let ad_hov = hover == Some(Action::RelaunchAdmin);
-                    aa_round_rect(px, w, h, 656.0, (r5 + 12) as f32, (main_r - 36) as f32, (r5 + 44) as f32, 6.0, if ad_hov { th.red_soft } else { th.surface });
-                    SelectObject(mem, f_btn);
-                    draw_text(mem, "Bật Admin", 656, r5 + 12, main_r - 36, r5 + 44, th.red, DT_CENTER);
-                    push_hit(&mut hits, 656, 546, main_r - 36, 578, Action::RelaunchAdmin);
-                } else {
-                    aa_round_rect(px, w, h, 666.0, (r5 + 14) as f32, (main_r - 36) as f32, (r5 + 42) as f32, 14.0, th.green_soft);
-                    SelectObject(mem, f_small);
-                    draw_text(mem, "● Đã cấp", 666, r5 + 14, main_r - 36, r5 + 42, th.green_text, DT_CENTER);
-                }
+                let adm_sub = match (snap.cfg.run_as_admin, snap.is_admin) {
+                    (true, true) => "Bật · Hiện đang chạy quyền Admin",
+                    (true, false) => "Bật · Sẽ yêu cầu Admin khi mở lại",
+                    (false, true) => "Tắt · Phiên này đang là Admin",
+                    (false, false) => "Tắt · Bật để dùng cho game/app Admin",
+                };
+                draw_text(mem, adm_sub, 454, r5 + 30, 712, r5 + 50, th.muted, DT_LEFT);
+                aa_switch(px, w, h, (main_r - 82) as f32, (r5 + 15) as f32, sw_pos[9], th);
+                push_hit(&mut hits, 410, 534, main_r - 24, 590, Action::ToggleRunAsAdmin);
 
                 // Footer buttons
                 let r6 = 602 + y_off;
