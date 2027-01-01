@@ -704,7 +704,7 @@ unsafe fn paint(hwnd: HWND) {
                 if snap.current_mode == AppMode::Game {
                     "Đang trong game!".to_string()
                 } else {
-                    format!("Delay {}ms · FC Online", snap.cfg.game_delay_ms)
+                    format!("Delay {}ms · Đa game", snap.cfg.game_delay_ms)
                 },
             ),
             (
@@ -812,8 +812,8 @@ unsafe fn paint(hwnd: HWND) {
                     ),
                     (
                         5,
-                        "Chế độ Game (FC Online)",
-                        "Gửi từng phím + delay ổn định",
+                        "Chế độ Game (Đa game)",
+                        "FCO, FIFA, Val, CS2, LoL, GTA5...",
                         Action::ToggleGameMode,
                         C_AMBER,
                     ),
@@ -1220,10 +1220,10 @@ unsafe fn paint(hwnd: HWND) {
         draw_text(mem, "Chống lỗi phím W game", side_l + 28, 286, WIN_W - 42, 308, C_AMBER_TEXT, DT_LEFT);
         draw_text(mem, "• W đơn giữ nguyên w", side_l + 28, 310, WIN_W - 42, 330, C_TEXT_2, DT_LEFT);
         draw_text(mem, "• uw → ư, aw → ă, ow → ơ", side_l + 28, 330, WIN_W - 42, 350, C_TEXT_2, DT_LEFT);
-        draw_text(mem, "• Tự bật cho FC Online / FIFA", side_l + 28, 350, WIN_W - 42, 370, C_TEXT_2, DT_LEFT);
+        draw_text(mem, "• Tự bật cho FCO, Val, CS2, LoL...", side_l + 28, 350, WIN_W - 42, 370, C_TEXT_2, DT_LEFT);
 
         let specs = [
-            ("Engine", "vnkey-rs v0.3.0 (Rust)", C_CYAN),
+            ("Engine", "vnkey-rs v0.3.1 (Rust)", C_CYAN),
             ("Hook", "Win32 WH_KEYBOARD_LL", C_INDIGO),
             ("Bộ nhớ", "Siêu nhẹ (< 2 MB RAM)", C_GREEN),
             ("App active", exe_disp, C_AMBER),
@@ -1259,7 +1259,7 @@ unsafe fn paint(hwnd: HWND) {
         draw_text(
             mem,
             &format!(
-                "v0.3.0   ·   Uptime {}   ·   {} phím   ·   {} dấu",
+                "v0.3.1   ·   Uptime {}   ·   {} phím   ·   {} dấu",
                 format_uptime(snap.uptime_secs),
                 snap.keys_typed,
                 snap.transforms

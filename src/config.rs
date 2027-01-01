@@ -93,15 +93,32 @@ impl Default for Config {
                 "devenv.exe".to_string(),
             ],
             game_apps: vec![
+                // FC Online / FIFA
                 "fczf.exe".to_string(),
                 "fifazf.exe".to_string(),
                 "fc24.exe".to_string(),
                 "fc25.exe".to_string(),
                 "fifa23.exe".to_string(),
-                "valorant-win64-shipping.exe".to_string(),
+                // MOBA / FPS
                 "league of legends.exe".to_string(),
+                "valorant-win64-shipping.exe".to_string(),
                 "cs2.exe".to_string(),
+                "csgo.exe".to_string(),
+                "dota2.exe".to_string(),
+                "tslgame.exe".to_string(),
+                "overwatch.exe".to_string(),
+                "r5apex.exe".to_string(),
+                // RPG / Sandbox / Casual
+                "genshinimpact.exe".to_string(),
+                "starrail.exe".to_string(),
+                "zenlesszonezero.exe".to_string(),
                 "robloxplayerbeta.exe".to_string(),
+                "javaw.exe".to_string(),
+                "minecraft.windows.exe".to_string(),
+                "gta5.exe".to_string(),
+                "fivem.exe".to_string(),
+                "narakabladepoint.exe".to_string(),
+                "audition.exe".to_string(),
             ],
             macros,
         }
@@ -130,7 +147,7 @@ impl Config {
     }
 
     pub fn save(&self) -> std::io::Result<()> {
-        let header = "# Cấu hình vnkey-rs v0.3.0\n\
+        let header = "# Cấu hình vnkey-rs v0.3.1\n\
                       # input_method: \"telex\" | \"simple_telex\" | \"vni\" | \"viqr\"\n\
                       # hotkey: \"alt_z\" | \"ctrl_shift\" | \"caps_lock\"\n\
                       # modern_tone: true (oà, uý) | false (òa, úy)\n\

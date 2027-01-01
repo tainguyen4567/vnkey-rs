@@ -188,6 +188,7 @@ impl Engine {
 
     /// Xử lý một ký tự in được người dùng vừa nhấn.
     /// `allow_standalone_w` truyền `false` trong Game Mode để tránh biến phím `w` thành `ư`.
+    #[cfg(test)]
     pub fn process_char(&mut self, ch: char, cfg: &Config) -> Option<Edit> {
         self.process_char_ex(ch, cfg, cfg.standalone_w)
     }
@@ -247,8 +248,14 @@ impl Engine {
                 } else if lower == 'w' {
                     transformed =
                         apply_telex_w(&mut next, ch.is_uppercase(), enable_standalone_w);
+                    if transformed {
+                        rebalance_tone(&mut next, cfg.modern_tone);
+                    }
                 } else if matches!(lower, 'a' | 'e' | 'o') {
                     transformed = apply_telex_hat(&mut next, lower);
+                    if transformed {
+                        rebalance_tone(&mut next, cfg.modern_tone);
+                    }
                 }
             }
             InputMethod::Vni => {
@@ -448,11 +455,16 @@ fn apply_telex_hat(buf: &mut [char], lower: char) -> bool {
 }
 
 fn apply_telex_w(buf: &mut Vec<char>, is_upper: bool, allow_standalone_w: bool) -> bool {
-    // Nếu trước đó có uo -> ưu + ơ (vd: truowng -> trương, nguowif -> người)
+    // 1. Nếu có cụm uo -> ưu + ơ (vd: truowng -> trương, nguoiw -> người)
     if apply_uo_horn(buf) {
         return true;
     }
-    // Ngược lại biến đổi nguyên âm cuối cùng thuộc {a, o, u}
+    // 2. Nếu có cụm ua (không tính "qu" vì đã bị vowel_positions lọc ra) -> ưa
+    //    Khắc phục lỗi gõ cả từ rồi mới gõ dấu: "nuawx" / "nuaxw" -> "nữa" (không phải "nuẵ")
+    if apply_ua_horn(buf) {
+        return true;
+    }
+    // 3. Ngược lại biến đổi nguyên âm cuối cùng thuộc {a, o, u}
     for c in buf.iter_mut().rev() {
         if let Some((base, tone, upper)) = parse_vowel(*c) {
             let new_base = match base {
@@ -467,11 +479,35 @@ fn apply_telex_w(buf: &mut Vec<char>, is_upper: bool, allow_standalone_w: bool) 
             }
         }
     }
-    // w đứng riêng -> ư CHỈ KHI allow_standalone_w được bật (tránh lỗi phím W trong game!)
+    // 4. w đứng riêng -> ư CHỈ KHI allow_standalone_w được bật (tránh lỗi phím W trong game!)
     if allow_standalone_w {
         let has_vowel = buf.iter().any(|&c| parse_vowel(c).is_some());
         if !has_vowel {
             buf.push(if is_upper { 'Ư' } else { 'ư' });
+            return true;
+        }
+    }
+    false
+}
+
+fn apply_ua_horn(buf: &mut [char]) -> bool {
+    let vowels = vowel_positions(buf);
+    if vowels.len() < 2 {
+        return false;
+    }
+    for win in vowels.windows(2).rev() {
+        let (i1, i2) = (win[0], win[1]);
+        if i2 != i1 + 1 {
+            continue;
+        }
+        let Some((b1, t1, u1)) = parse_vowel(buf[i1]) else {
+            continue;
+        };
+        let Some((b2, _, _)) = parse_vowel(buf[i2]) else {
+            continue;
+        };
+        if b1 == VowelBase::U && b2 == VowelBase::A {
+            buf[i1] = VowelBase::UW.render(t1, u1);
             return true;
         }
     }
@@ -685,6 +721,28 @@ mod tests {
         assert_eq!(type_word("gias", &cfg), "giá");
         assert_eq!(type_word("gif", &cfg), "gì");
         assert_eq!(type_word("w", &cfg), "ư");
+    }
+
+    #[test]
+    fn type_whole_word_then_marks() {
+        let cfg = Config::default(); // standalone_w = false
+        // Lỗi người dùng gặp: "nuawx" / "nuaxw" từng ra "nuẵ" thay vì "nữa"
+        assert_eq!(type_word("nuawx", &cfg), "nữa");
+        assert_eq!(type_word("nuaxw", &cfg), "nữa");
+        assert_eq!(type_word("nuwax", &cfg), "nữa");
+        assert_eq!(type_word("cuawr", &cfg), "cửa");
+        assert_eq!(type_word("luawr", &cfg), "lửa");
+        assert_eq!(type_word("muaw", &cfg), "mưa");
+        assert_eq!(type_word("chuaw", &cfg), "chưa");
+        assert_eq!(type_word("suawx", &cfg), "sữa");
+        assert_eq!(type_word("nhuawj", &cfg), "nhựa");
+        // Đảm bảo "qu" vẫn coi 'u' là phụ âm đầu: "quang" + w -> "quăng"
+        assert_eq!(type_word("quawng", &cfg), "quăng");
+        assert_eq!(type_word("quangw", &cfg), "quăng");
+        // Gõ hết từ rồi mới gõ w/dấu với uo
+        assert_eq!(type_word("nguoiwf", &cfg), "người");
+        assert_eq!(type_word("nguoifw", &cfg), "người");
+        assert_eq!(type_word("dduocjw", &cfg), "được");
     }
 
     #[test]
