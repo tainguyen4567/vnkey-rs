@@ -118,6 +118,45 @@ pub fn vni_to_unicode(input: &str) -> String {
     result
 }
 
+/// Xóa khoảng trắng thừa liên tiếp và trim hai đầu.
+pub fn normalize_spaces(input: &str) -> String {
+    input
+        .lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Ánh xạ Unicode -> TCVN3 (ABC) cho các ký tự tiếng Việt phổ biến.
+const TCVN3_PAIRS: &[(char, char)] = &[
+    ('à', '\u{00B5}'), ('ả', '\u{00B6}'), ('ã', '\u{00B7}'), ('á', '\u{00B8}'), ('ạ', '\u{00B9}'),
+    ('ă', '\u{00A8}'), ('ằ', '\u{00BB}'), ('ẳ', '\u{00BC}'), ('ẵ', '\u{00BD}'), ('ắ', '\u{00BE}'), ('ặ', '\u{00C6}'),
+    ('â', '\u{00A9}'), ('ầ', '\u{00C7}'), ('ẩ', '\u{00C8}'), ('ẫ', '\u{00C9}'), ('ấ', '\u{00CA}'), ('ậ', '\u{00CB}'),
+    ('đ', '\u{00AE}'), ('Đ', '\u{00A7}'),
+    ('è', '\u{00CC}'), ('ẻ', '\u{00CE}'), ('ẽ', '\u{00CF}'), ('é', '\u{00D0}'), ('ẹ', '\u{00D1}'),
+    ('ê', '\u{00AA}'), ('ề', '\u{00D2}'), ('ể', '\u{00D3}'), ('ễ', '\u{00D4}'), ('ế', '\u{00D5}'), ('ệ', '\u{00D6}'),
+    ('ì', '\u{00D7}'), ('ỉ', '\u{00D8}'), ('ĩ', '\u{00DC}'), ('í', '\u{00DD}'), ('ị', '\u{00DE}'),
+    ('ò', '\u{00DF}'), ('ỏ', '\u{00E1}'), ('õ', '\u{00E2}'), ('ó', '\u{00E3}'), ('ọ', '\u{00E4}'),
+    ('ô', '\u{00AB}'), ('ồ', '\u{00E5}'), ('ổ', '\u{00E6}'), ('ỗ', '\u{00E7}'), ('ố', '\u{00E8}'), ('ộ', '\u{00E9}'),
+    ('ơ', '\u{00AC}'), ('ờ', '\u{00EA}'), ('ở', '\u{00EB}'), ('ỡ', '\u{00EC}'), ('ớ', '\u{00ED}'), ('ợ', '\u{00EE}'),
+    ('ù', '\u{00EF}'), ('ủ', '\u{00F1}'), ('ũ', '\u{00F2}'), ('ú', '\u{00F3}'), ('ụ', '\u{00F4}'),
+    ('ư', '\u{00AD}'), ('ừ', '\u{00F5}'), ('ử', '\u{00F6}'), ('ữ', '\u{00F7}'), ('ứ', '\u{00F8}'), ('ự', '\u{00F9}'),
+    ('ỳ', '\u{00FA}'), ('ỷ', '\u{00FB}'), ('ỹ', '\u{00FC}'), ('ý', '\u{00FD}'), ('ỵ', '\u{00FE}'),
+    ('Ă', '\u{00A1}'), ('Â', '\u{00A2}'), ('Ê', '\u{00A3}'), ('Ô', '\u{00A4}'), ('Ơ', '\u{00A5}'), ('Ư', '\u{00A6}'),
+];
+
+pub fn unicode_to_tcvn3(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        if let Some(&(_, mapped)) = TCVN3_PAIRS.iter().find(|&&(u, _)| u == ch) {
+            out.push(mapped);
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,6 +167,7 @@ mod tests {
         assert_eq!(to_title_case("việt nam vô địch"), "Việt Nam Vô Địch");
         assert_eq!(to_upper("tiếng việt"), "TIẾNG VIỆT");
         assert_eq!(to_lower("TIẾNG VIỆT"), "tiếng việt");
+        assert_eq!(normalize_spaces("  xin   chào   bạn  "), "xin chào bạn");
     }
 
     #[test]
@@ -135,5 +175,6 @@ mod tests {
         let s = "tiếng việt được";
         let vni = unicode_to_vni(s);
         assert_eq!(vni_to_unicode(&vni), s);
+        assert_ne!(unicode_to_tcvn3("tiếng việt"), "tiếng việt");
     }
 }

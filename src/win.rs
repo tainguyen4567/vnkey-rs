@@ -24,6 +24,7 @@ use windows_sys::Win32::System::DataExchange::{
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows_sys::Win32::System::Threading::{
     CreateMutexW, GetCurrentProcess, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW,
     PROCESS_QUERY_LIMITED_INFORMATION,
@@ -88,6 +89,8 @@ struct AppState {
     /// Ring buffer 20 cột lưu cường độ gõ theo chu kỳ 3 giây để vẽ sparkline kiểu Argus
     activity: [u32; 20],
     last_bucket: u64,
+    is_light_theme: bool,
+    sys_accent: u32,
     clipboard_status: Option<String>,
 }
 
@@ -97,6 +100,57 @@ thread_local! {
 
 fn to_wide(s: &str) -> Vec<u16> {
     OsStr::new(s).encode_wide().chain(Some(0)).collect()
+}
+
+unsafe fn read_reg_dword(subkey: &str, value_name: &str) -> Option<u32> {
+    unsafe {
+        let sub = to_wide(subkey);
+        let val = to_wide(value_name);
+        let mut data = 0u32;
+        let mut size = std::mem::size_of::<u32>() as u32;
+        let status = RegGetValueW(
+            HKEY_CURRENT_USER,
+            sub.as_ptr(),
+            val.as_ptr(),
+            RRF_RT_REG_DWORD,
+            null_mut(),
+            (&mut data as *mut u32).cast(),
+            &mut size,
+        );
+        (status == 0).then_some(data)
+    }
+}
+
+unsafe fn read_system_light_theme() -> bool {
+    unsafe {
+        read_reg_dword(
+            "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+            "AppsUseLightTheme",
+        )
+        .map(|v| v != 0)
+        .unwrap_or(true)
+    }
+}
+
+/// Đọc màu Accent của Windows (COLORREF định dạng 0x00BBGGRR), fallback xanh dương Argus.
+unsafe fn read_system_accent_bgr() -> u32 {
+    unsafe {
+        if let Some(abgr) = read_reg_dword("Software\\Microsoft\\Windows\\DWM", "AccentColor") {
+            let bgr = abgr & 0x00FF_FFFF;
+            if bgr != 0 {
+                return bgr;
+            }
+        }
+        if let Some(argb) = read_reg_dword("Software\\Microsoft\\Windows\\DWM", "ColorizationColor") {
+            let r = (argb >> 16) & 0xFF;
+            let g = (argb >> 8) & 0xFF;
+            let b = argb & 0xFF;
+            if r != 0 || g != 0 || b != 0 {
+                return r | (g << 8) | (b << 16);
+            }
+        }
+        0x00EB_6325 // rgb(37, 99, 235)
+    }
 }
 
 unsafe fn check_is_admin() -> bool {
@@ -171,6 +225,8 @@ pub fn run(cfg: Config) {
         let is_admin = check_is_admin();
 
         let enabled = cfg.enabled;
+        let is_light_theme = read_system_light_theme();
+        let sys_accent = read_system_accent_bgr();
         STATE.with(|s| {
             *s.borrow_mut() = Some(AppState {
                 cfg,
@@ -191,6 +247,8 @@ pub fn run(cfg: Config) {
                 macros_used: 0,
                 activity: [0; 20],
                 last_bucket: 0,
+                is_light_theme,
+                sys_accent,
                 clipboard_status: None,
             });
         });
@@ -250,6 +308,8 @@ fn snapshot_ui() -> UiSnapshot {
             macros_used: st.macros_used,
             uptime_secs: st.started_at.elapsed().as_secs(),
             activity: st.activity,
+            is_light_theme: st.is_light_theme,
+            sys_accent: st.sys_accent,
             clipboard_status: st.clipboard_status.clone(),
         }
     })
@@ -377,6 +437,16 @@ fn handle_ui_action(action: UiAction) {
             set_clipboard_status(msg);
             return;
         }
+        UiAction::ConvertUnicodeToTcvn3 => {
+            let msg = unsafe { transform_clipboard("Unicode → TCVN3", convert::unicode_to_tcvn3) };
+            set_clipboard_status(msg);
+            return;
+        }
+        UiAction::ConvertNormalizeSpaces => {
+            let msg = unsafe { transform_clipboard("Chuẩn hóa khoảng trắng", convert::normalize_spaces) };
+            set_clipboard_status(msg);
+            return;
+        }
         other => {
             STATE.with(|s| {
                 if let Some(st) = s.borrow_mut().as_mut() {
@@ -414,6 +484,12 @@ fn handle_ui_action(action: UiAction) {
                             st.cfg.fix_browser_bar = !st.cfg.fix_browser_bar;
                         }
                         UiAction::ToggleMacro => st.cfg.macro_enabled = !st.cfg.macro_enabled,
+                        UiAction::MergeDefaultMacros => st.cfg.merge_default_macros(),
+                        UiAction::ResetAppsToDefault => {
+                            st.cfg.reset_apps_to_default();
+                            recompute_mode(st);
+                            need_tray = true;
+                        }
                         UiAction::SetAppMode(exe, mode) => {
                             st.cfg.set_app_mode(&exe, mode);
                             recompute_mode(st);

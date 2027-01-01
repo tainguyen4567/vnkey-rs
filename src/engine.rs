@@ -464,7 +464,12 @@ fn apply_telex_w(buf: &mut Vec<char>, is_upper: bool, allow_standalone_w: bool) 
     if apply_ua_horn(buf) {
         return true;
     }
-    // 3. Ngược lại biến đổi nguyên âm cuối cùng thuộc {a, o, u}
+    // 3. Nếu có cụm uu -> ưu (KHÔNG bao giờ ra "uư"!)
+    //    Vd: "luuw" -> "lưu", "cuuws" -> "cứu", "huuwx" -> "hữu", "uuw" -> "ưu"
+    if apply_uu_horn(buf) {
+        return true;
+    }
+    // 4. Ngược lại biến đổi nguyên âm cuối cùng thuộc {a, o, u}
     for c in buf.iter_mut().rev() {
         if let Some((base, tone, upper)) = parse_vowel(*c) {
             let new_base = match base {
@@ -479,11 +484,35 @@ fn apply_telex_w(buf: &mut Vec<char>, is_upper: bool, allow_standalone_w: bool) 
             }
         }
     }
-    // 4. w đứng riêng -> ư CHỈ KHI allow_standalone_w được bật (tránh lỗi phím W trong game!)
+    // 5. w đứng riêng -> ư CHỈ KHI allow_standalone_w được bật (tránh lỗi phím W trong game!)
     if allow_standalone_w {
         let has_vowel = buf.iter().any(|&c| parse_vowel(c).is_some());
         if !has_vowel {
             buf.push(if is_upper { 'Ư' } else { 'ư' });
+            return true;
+        }
+    }
+    false
+}
+
+fn apply_uu_horn(buf: &mut [char]) -> bool {
+    let vowels = vowel_positions(buf);
+    if vowels.len() < 2 {
+        return false;
+    }
+    for win in vowels.windows(2).rev() {
+        let (i1, i2) = (win[0], win[1]);
+        if i2 != i1 + 1 {
+            continue;
+        }
+        let Some((b1, t1, u1)) = parse_vowel(buf[i1]) else {
+            continue;
+        };
+        let Some((b2, _, _)) = parse_vowel(buf[i2]) else {
+            continue;
+        };
+        if b1 == VowelBase::U && b2 == VowelBase::U {
+            buf[i1] = VowelBase::UW.render(t1, u1);
             return true;
         }
     }
@@ -739,6 +768,17 @@ mod tests {
         // Đảm bảo "qu" vẫn coi 'u' là phụ âm đầu: "quang" + w -> "quăng"
         assert_eq!(type_word("quawng", &cfg), "quăng");
         assert_eq!(type_word("quangw", &cfg), "quăng");
+        // Đảm bảo KHÔNG BAO GIỜ ra "uư" thay vì "ưu" khi gõ hết rồi mới gõ w/dấu
+        assert_eq!(type_word("uuw", &cfg), "ưu");
+        assert_eq!(type_word("luuw", &cfg), "lưu");
+        assert_eq!(type_word("cuuws", &cfg), "cứu");
+        assert_eq!(type_word("cuusw", &cfg), "cứu");
+        assert_eq!(type_word("huuwx", &cfg), "hữu");
+        assert_eq!(type_word("huuxw", &cfg), "hữu");
+        assert_eq!(type_word("muuw", &cfg), "mưu");
+        assert_eq!(type_word("tuuwr", &cfg), "tửu");
+        assert_eq!(type_word("nguuw", &cfg), "ngưu");
+        assert_eq!(type_word("tuwuw", &cfg), "tưư"); // edge: explicit u after ư keeps original
         // Gõ hết từ rồi mới gõ w/dấu với uo
         assert_eq!(type_word("nguoiwf", &cfg), "người");
         assert_eq!(type_word("nguoifw", &cfg), "người");

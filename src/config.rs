@@ -60,10 +60,9 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         let mut macros = BTreeMap::new();
-        macros.insert("vn".to_string(), "Việt Nam".to_string());
-        macros.insert("ko".to_string(), "không".to_string());
-        macros.insert("dc".to_string(), "được".to_string());
-        macros.insert("bt".to_string(), "bình thường".to_string());
+        for (k, v) in Self::default_macros() {
+            macros.insert(k.to_string(), v.to_string());
+        }
 
         Self {
             enabled: true,
@@ -146,8 +145,44 @@ impl Config {
         cfg
     }
 
+    pub fn default_macros() -> &'static [(&'static str, &'static str)] {
+        &[
+            ("vn", "Việt Nam"),
+            ("hn", "Hà Nội"),
+            ("hcm", "TP. Hồ Chí Minh"),
+            ("ko", "không"),
+            ("dc", "được"),
+            ("bt", "bình thường"),
+            ("ntn", "như thế nào"),
+            ("sdt", "số điện thoại"),
+            ("ck", "chuyển khoản"),
+            ("cty", "công ty"),
+            ("nv", "nhân viên"),
+            ("gd", "gia đình"),
+            ("ae", "anh em"),
+            ("ty", "cảm ơn"),
+            ("gg", "good game"),
+            ("gl", "chúc may mắn"),
+        ]
+    }
+
+    pub fn merge_default_macros(&mut self) {
+        for (k, v) in Self::default_macros() {
+            self.macros
+                .entry(k.to_string())
+                .or_insert_with(|| v.to_string());
+        }
+    }
+
+    pub fn reset_apps_to_default(&mut self) {
+        let def = Self::default();
+        self.english_apps = def.english_apps;
+        self.game_apps = def.game_apps;
+        self.normalize();
+    }
+
     pub fn save(&self) -> std::io::Result<()> {
-        let header = "# Cấu hình vnkey-rs v0.3.1\n\
+        let header = "# Cấu hình vnkey-rs v0.5.0\n\
                       # input_method: \"telex\" | \"simple_telex\" | \"vni\" | \"viqr\"\n\
                       # hotkey: \"alt_z\" | \"ctrl_shift\" | \"caps_lock\"\n\
                       # modern_tone: true (oà, uý) | false (òa, úy)\n\
