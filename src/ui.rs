@@ -15,11 +15,11 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, GetClientRect, GetSystemMetrics, KillTimer, LoadCursorW,
-    RegisterClassW, SetCursor, SetForegroundWindow, SetTimer, ShowWindow, IDC_ARROW, IDC_HAND,
-    SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_RESTORE, SW_SHOW, WM_CLOSE, WM_ERASEBKGND,
-    WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_TIMER, WNDCLASSW, WS_CAPTION,
-    WS_MINIMIZEBOX, WS_SYSMENU,
+    CreateWindowExW, DefWindowProcW, DrawIconEx, GetClientRect, GetSystemMetrics, KillTimer,
+    LoadCursorW, LoadIconW, RegisterClassW, SetCursor, SetForegroundWindow, SetTimer, ShowWindow,
+    DI_NORMAL, HICON, IDC_ARROW, IDC_HAND, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_RESTORE, SW_SHOW,
+    WM_CLOSE, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_TIMER,
+    WNDCLASSW, WS_CAPTION, WS_MINIMIZEBOX, WS_SYSMENU,
 };
 
 const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
@@ -150,6 +150,7 @@ thread_local! {
     static HOVER_ACTION: RefCell<Option<Action>> = const { RefCell::new(None) };
     static HITS: RefCell<Vec<HitRect>> = const { RefCell::new(Vec::new()) };
     static ANIM: RefCell<AnimState> = const { RefCell::new(AnimState::new()) };
+    static APP_ICON: Cell<HICON> = const { Cell::new(null_mut()) };
 }
 
 fn to_wide(s: &str) -> Vec<u16> {
@@ -266,11 +267,14 @@ pub unsafe fn create_window(on_snapshot: SnapshotFn, on_action: ActionFn) -> HWN
         ON_ACTION.set(Some(on_action));
 
         let hinstance = GetModuleHandleW(null());
+        let app_icon = LoadIconW(hinstance, 1usize as *const u16);
+        APP_ICON.set(app_icon);
         let class_name = to_wide("VnKeyRsArgusLightV3");
         let wc = WNDCLASSW {
             lpfnWndProc: Some(ui_wnd_proc),
             hInstance: hinstance,
             lpszClassName: class_name.as_ptr(),
+            hIcon: app_icon,
             hCursor: LoadCursorW(null_mut(), IDC_ARROW),
             ..std::mem::zeroed()
         };
@@ -592,23 +596,28 @@ unsafe fn paint(hwnd: HWND) {
         draw_round_box(mem, 0, 0, WIN_W, 56, 0, C_WHITE, None);
         draw_line(mem, 0, 56, WIN_W, 56, C_BORDER, 1);
 
-        let badge_col = if snap.effective_enabled {
-            C_ACCENT
+        let app_icon = APP_ICON.get();
+        if !app_icon.is_null() {
+            DrawIconEx(mem, 18, 10, app_icon, 36, 36, 0, null_mut(), DI_NORMAL);
         } else {
-            C_MUTED
-        };
-        draw_round_box(mem, 18, 11, 52, 45, 9, badge_col, None);
-        SelectObject(mem, f_logo);
-        draw_text(
-            mem,
-            if snap.effective_enabled { "V" } else { "E" },
-            18,
-            11,
-            52,
-            45,
-            C_WHITE,
-            DT_CENTER,
-        );
+            let badge_col = if snap.effective_enabled {
+                C_ACCENT
+            } else {
+                C_MUTED
+            };
+            draw_round_box(mem, 18, 11, 52, 45, 9, badge_col, None);
+            SelectObject(mem, f_logo);
+            draw_text(
+                mem,
+                if snap.effective_enabled { "V" } else { "E" },
+                18,
+                11,
+                52,
+                45,
+                C_WHITE,
+                DT_CENTER,
+            );
+        }
         SelectObject(mem, f_title);
         draw_text(mem, "vnkey-rs", 64, 11, 175, 45, C_TEXT, DT_LEFT);
 
@@ -1293,7 +1302,7 @@ unsafe fn paint(hwnd: HWND) {
         draw_text(mem, "• Tự bật cho FCO, Val, CS2, LoL...", side_l + 28, 350, WIN_W - 42, 370, C_TEXT_2, DT_LEFT);
 
         let specs = [
-            ("Engine", "vnkey-rs v0.4.0 (Rust)", C_CYAN),
+            ("Engine", "vnkey-rs v0.4.1 (Rust)", C_CYAN),
             ("Hook", "Win32 WH_KEYBOARD_LL", C_INDIGO),
             ("Bộ nhớ", "Siêu nhẹ (< 2 MB RAM)", C_GREEN),
             ("App active", exe_disp, C_AMBER),
@@ -1329,7 +1338,7 @@ unsafe fn paint(hwnd: HWND) {
         draw_text(
             mem,
             &format!(
-                "v0.4.0   ·   Uptime {}   ·   {} phím   ·   {} dấu",
+                "v0.4.1   ·   Uptime {}   ·   {} phím   ·   {} dấu",
                 format_uptime(snap.uptime_secs),
                 snap.keys_typed,
                 snap.transforms

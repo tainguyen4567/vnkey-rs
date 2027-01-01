@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.png" alt="vnkey-rs logo" width="96" />
+</p>
+
 # vnkey-rs
 
 Bộ gõ tiếng Việt gọn nhẹ, hiệu năng cao viết bằng **Rust** dành riêng cho **Windows**, thiết kế giao diện sáng tối giản theo phong cách utility ngang kiểu **Argus**.

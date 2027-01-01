@@ -41,7 +41,7 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CallNextHookEx, CreateIconIndirect, CreatePopupMenu, CreateWindowExW,
     DefWindowProcW, DestroyIcon, DestroyMenu, DispatchMessageW, GetCursorPos, GetForegroundWindow,
-    GetMessageW, GetWindowThreadProcessId, LoadCursorW, PostQuitMessage, RegisterClassW,
+    GetMessageW, GetWindowThreadProcessId, LoadCursorW, LoadIconW, PostQuitMessage, RegisterClassW,
     SetForegroundWindow, SetWindowsHookExW, ShowWindow, TrackPopupMenu, TranslateMessage,
     UnhookWindowsHookEx, HC_ACTION, HICON, ICONINFO, IDC_ARROW, KBDLLHOOKSTRUCT, MF_CHECKED,
     MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, SW_HIDE, SW_SHOWNORMAL, TPM_BOTTOMALIGN,
@@ -161,7 +161,12 @@ pub fn run(cfg: Config) {
             return;
         }
 
-        let icon_vi = create_letter_icon(b'V', 0x00_EB_63_25); // xanh dương Argus (BGR)
+        let loaded_vi = LoadIconW(hinstance, 1usize as *const u16);
+        let icon_vi = if !loaded_vi.is_null() {
+            loaded_vi
+        } else {
+            create_letter_icon(b'V', 0x00_EB_63_25)
+        };
         let icon_en = create_letter_icon(b'E', 0x00_80_72_6B); // xám slate (BGR)
         let is_admin = check_is_admin();
 
