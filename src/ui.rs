@@ -31,6 +31,7 @@ const ANIM_TIMER_ID: usize = 1;
 
 const WIN_W: i32 = 1120;
 const WIN_H: i32 = 712;
+const APP_VERSION: &str = "v0.11.0";
 
 const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
     (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
@@ -232,6 +233,9 @@ struct AnimState {
     tab_offset: f32,
     hover_alpha: f32,
     switches: [f32; 9],
+    /// 4 thanh trượt pill cho 4 segmented control trong tab Cài đặt (l, r)
+    seg_l: [f32; 4],
+    seg_r: [f32; 4],
     initialized: bool,
     running: bool,
 }
@@ -244,6 +248,8 @@ impl AnimState {
             tab_offset: 0.0,
             hover_alpha: 0.0,
             switches: [0.0; 9],
+            seg_l: [374.0, 290.0, 374.0, 374.0],
+            seg_r: [514.0, 392.0, 498.0, 466.0],
             initialized: false,
             running: false,
         }
@@ -355,6 +361,32 @@ unsafe fn start_anim(hwnd: HWND) {
     }
 }
 
+fn settings_seg_targets(cfg: &Config, main_r: i32) -> [(f32, f32); 4] {
+    let theme = match cfg.theme {
+        ThemeMode::System => (374.0, 514.0),
+        ThemeMode::Light => (518.0, 636.0),
+        ThemeMode::Dark => (640.0, (main_r - 42) as f32),
+    };
+    let method = match cfg.input_method {
+        InputMethod::Telex => (290.0, 392.0),
+        InputMethod::SimpleTelex => (396.0, 536.0),
+        InputMethod::Vni => (540.0, 648.0),
+        InputMethod::Viqr => (652.0, (main_r - 42) as f32),
+    };
+    let hk = match cfg.hotkey {
+        Hotkey::AltZ => (374.0, 498.0),
+        Hotkey::CtrlShift => (502.0, 636.0),
+        Hotkey::CapsLock => (640.0, (main_r - 42) as f32),
+    };
+    let delay = match cfg.game_delay_ms {
+        0 => (374.0, 466.0),
+        4 => (470.0, 564.0),
+        8 => (568.0, 662.0),
+        _ => (666.0, (main_r - 42) as f32),
+    };
+    [theme, method, hk, delay]
+}
+
 unsafe fn step_anim(hwnd: HWND) {
     unsafe {
         let Some(get_snap) = ON_SNAPSHOT.get() else {
@@ -363,14 +395,14 @@ unsafe fn step_anim(hwnd: HWND) {
         let snap = get_snap();
         let (tl, tr) = tab_bounds(ACTIVE_TAB.get());
         let targets = switch_targets(&snap.cfg, snap.startup_enabled);
+        let seg_targets = settings_seg_targets(&snap.cfg, 804);
 
         let mut still_moving = false;
         let has_hover = HOVER_ACTION.with(|h| h.borrow().is_some());
         let hover_target = if has_hover { 1.0f32 } else { 0.0f32 };
         ANIM.with(|a| {
             let mut st = a.borrow_mut();
-            // Ease-out nhanh, mượt giống GPUI spring settle
-            let ease = 0.26f32;
+            let ease = 0.28f32;
 
             let dl = tl as f32 - st.tab_l;
             let dr = tr as f32 - st.tab_r;
@@ -384,7 +416,7 @@ unsafe fn step_anim(hwnd: HWND) {
             }
 
             if st.tab_offset.abs() > 0.25 {
-                st.tab_offset *= 0.68;
+                st.tab_offset *= 0.66;
                 still_moving = true;
             } else {
                 st.tab_offset = 0.0;
@@ -392,7 +424,7 @@ unsafe fn step_anim(hwnd: HWND) {
 
             let dh = hover_target - st.hover_alpha;
             if dh.abs() > 0.02 {
-                st.hover_alpha += dh * 0.32;
+                st.hover_alpha += dh * 0.34;
                 still_moving = true;
             } else {
                 st.hover_alpha = hover_target;
@@ -401,10 +433,24 @@ unsafe fn step_anim(hwnd: HWND) {
             for i in 0..9 {
                 let d = targets[i] - st.switches[i];
                 if d.abs() > 0.01 {
-                    st.switches[i] += d * 0.28;
+                    st.switches[i] += d * 0.30;
                     still_moving = true;
                 } else {
                     st.switches[i] = targets[i];
+                }
+            }
+
+            for i in 0..4 {
+                let (sl_t, sr_t) = seg_targets[i];
+                let dl = sl_t - st.seg_l[i];
+                let dr = sr_t - st.seg_r[i];
+                if dl.abs() > 0.3 || dr.abs() > 0.3 {
+                    st.seg_l[i] += dl * 0.32;
+                    st.seg_r[i] += dr * 0.32;
+                    still_moving = true;
+                } else {
+                    st.seg_l[i] = sl_t;
+                    st.seg_r[i] = sr_t;
                 }
             }
 
@@ -870,13 +916,18 @@ unsafe fn paint(hwnd: HWND) {
         let tab = ACTIVE_TAB.get();
         let hover = HOVER_ACTION.with(|h| h.borrow().clone());
 
-        let (tab_l, tab_r, tab_off, hov_a, sw_pos) = ANIM.with(|a| {
+        let (tab_l, tab_r, tab_off, hov_a, sw_pos, seg_l, seg_r) = ANIM.with(|a| {
             let mut st = a.borrow_mut();
             if !st.initialized {
                 let (tl, tr) = tab_bounds(tab);
                 st.tab_l = tl as f32;
                 st.tab_r = tr as f32;
                 st.switches = switch_targets(&snap.cfg, snap.startup_enabled);
+                let segs = settings_seg_targets(&snap.cfg, 804);
+                for i in 0..4 {
+                    st.seg_l[i] = segs[i].0;
+                    st.seg_r[i] = segs[i].1;
+                }
                 st.initialized = true;
             }
             (
@@ -885,6 +936,8 @@ unsafe fn paint(hwnd: HWND) {
                 st.tab_offset.round() as i32,
                 st.hover_alpha,
                 st.switches,
+                st.seg_l,
+                st.seg_r,
             )
         });
 
@@ -1627,6 +1680,9 @@ unsafe fn paint(hwnd: HWND) {
                 SelectObject(mem, f_label);
                 draw_text(mem, "Giao diện", 78, r1, 250, r1 + 52, th.text, DT_LEFT);
                 aa_round_rect(px, w, h, 370.0, (r1 + 8) as f32, (main_r - 38) as f32, (r1 + 44) as f32, 8.0, th.track);
+                // Sliding SDF AA active pill
+                aa_round_rect(px, w, h, seg_l[0] - 0.5, (r1 + 10) as f32, seg_r[0] + 0.5, (r1 + 42) as f32, 7.0, th.border_strong);
+                aa_round_rect(px, w, h, seg_l[0], (r1 + 11) as f32, seg_r[0], (r1 + 41) as f32, 6.0, th.surface);
                 SelectObject(mem, f_btn);
                 let themes = [
                     (ThemeMode::System, "Theo Windows", 374, 514),
@@ -1634,7 +1690,12 @@ unsafe fn paint(hwnd: HWND) {
                     (ThemeMode::Dark, "Tối", 640, main_r - 42),
                 ];
                 for (tm, lbl, l, r) in themes {
-                    draw_segment_button(mem, l, r1 + 11, r, r1 + 41, lbl, snap.cfg.theme == tm, hover == Some(Action::SetTheme(tm)), th);
+                    let act = snap.cfg.theme == tm;
+                    let hov = !act && hover == Some(Action::SetTheme(tm));
+                    if hov {
+                        aa_round_rect(px, w, h, l as f32, (r1 + 11) as f32, r as f32, (r1 + 41) as f32, 6.0, th.hover);
+                    }
+                    draw_text(mem, lbl, l, r1 + 11, r, r1 + 41, if act { th.text } else { th.text_2 }, DT_CENTER);
                     push_hit(&mut hits, l, 311, r, 341, Action::SetTheme(tm));
                 }
 
@@ -1646,6 +1707,8 @@ unsafe fn paint(hwnd: HWND) {
                 SelectObject(mem, f_label);
                 draw_text(mem, "Kiểu gõ", 78, r2, 250, r2 + 52, th.text, DT_LEFT);
                 aa_round_rect(px, w, h, 286.0, (r2 + 8) as f32, (main_r - 38) as f32, (r2 + 44) as f32, 8.0, th.track);
+                aa_round_rect(px, w, h, seg_l[1] - 0.5, (r2 + 10) as f32, seg_r[1] + 0.5, (r2 + 42) as f32, 7.0, th.border_strong);
+                aa_round_rect(px, w, h, seg_l[1], (r2 + 11) as f32, seg_r[1], (r2 + 41) as f32, 6.0, th.surface);
                 SelectObject(mem, f_btn);
                 let methods = [
                     (InputMethod::Telex, "Telex", 290, 392),
@@ -1654,7 +1717,12 @@ unsafe fn paint(hwnd: HWND) {
                     (InputMethod::Viqr, "VIQR", 652, main_r - 42),
                 ];
                 for (m, lbl, l, r) in methods {
-                    draw_segment_button(mem, l, r2 + 11, r, r2 + 41, lbl, snap.cfg.input_method == m, hover == Some(Action::SetMethod(m)), th);
+                    let act = snap.cfg.input_method == m;
+                    let hov = !act && hover == Some(Action::SetMethod(m));
+                    if hov {
+                        aa_round_rect(px, w, h, l as f32, (r2 + 11) as f32, r as f32, (r2 + 41) as f32, 6.0, th.hover);
+                    }
+                    draw_text(mem, lbl, l, r2 + 11, r, r2 + 41, if act { th.text } else { th.text_2 }, DT_CENTER);
                     push_hit(&mut hits, l, 369, r, 399, Action::SetMethod(m));
                 }
 
@@ -1666,6 +1734,8 @@ unsafe fn paint(hwnd: HWND) {
                 SelectObject(mem, f_label);
                 draw_text(mem, "Phím tắt VI / EN", 78, r3, 260, r3 + 52, th.text, DT_LEFT);
                 aa_round_rect(px, w, h, 370.0, (r3 + 8) as f32, (main_r - 38) as f32, (r3 + 44) as f32, 8.0, th.track);
+                aa_round_rect(px, w, h, seg_l[2] - 0.5, (r3 + 10) as f32, seg_r[2] + 0.5, (r3 + 42) as f32, 7.0, th.border_strong);
+                aa_round_rect(px, w, h, seg_l[2], (r3 + 11) as f32, seg_r[2], (r3 + 41) as f32, 6.0, th.surface);
                 SelectObject(mem, f_btn);
                 let hks = [
                     (Hotkey::AltZ, "Alt+Z", 374, 498),
@@ -1673,7 +1743,12 @@ unsafe fn paint(hwnd: HWND) {
                     (Hotkey::CapsLock, "CapsLock", 640, main_r - 42),
                 ];
                 for (hk, lbl, l, r) in hks {
-                    draw_segment_button(mem, l, r3 + 11, r, r3 + 41, lbl, snap.cfg.hotkey == hk, hover == Some(Action::SetHotkey(hk)), th);
+                    let act = snap.cfg.hotkey == hk;
+                    let hov = !act && hover == Some(Action::SetHotkey(hk));
+                    if hov {
+                        aa_round_rect(px, w, h, l as f32, (r3 + 11) as f32, r as f32, (r3 + 41) as f32, 6.0, th.hover);
+                    }
+                    draw_text(mem, lbl, l, r3 + 11, r, r3 + 41, if act { th.text } else { th.text_2 }, DT_CENTER);
                     push_hit(&mut hits, l, 427, r, 457, Action::SetHotkey(hk));
                 }
 
@@ -1685,6 +1760,8 @@ unsafe fn paint(hwnd: HWND) {
                 SelectObject(mem, f_label);
                 draw_text(mem, "Độ trễ Game Mode", 78, r4, 280, r4 + 52, th.text, DT_LEFT);
                 aa_round_rect(px, w, h, 370.0, (r4 + 8) as f32, (main_r - 38) as f32, (r4 + 44) as f32, 8.0, th.track);
+                aa_round_rect(px, w, h, seg_l[3] - 0.5, (r4 + 10) as f32, seg_r[3] + 0.5, (r4 + 42) as f32, 7.0, th.border_strong);
+                aa_round_rect(px, w, h, seg_l[3], (r4 + 11) as f32, seg_r[3], (r4 + 41) as f32, 6.0, th.surface);
                 SelectObject(mem, f_btn);
                 let delays = [
                     (0u32, "0 ms", 374, 466),
@@ -1693,7 +1770,12 @@ unsafe fn paint(hwnd: HWND) {
                     (15u32, "15 ms", 666, main_r - 42),
                 ];
                 for (d, lbl, l, r) in delays {
-                    draw_segment_button(mem, l, r4 + 11, r, r4 + 41, lbl, snap.cfg.game_delay_ms == d, hover == Some(Action::SetGameDelay(d)), th);
+                    let act = snap.cfg.game_delay_ms == d;
+                    let hov = !act && hover == Some(Action::SetGameDelay(d));
+                    if hov {
+                        aa_round_rect(px, w, h, l as f32, (r4 + 11) as f32, r as f32, (r4 + 41) as f32, 6.0, th.hover);
+                    }
+                    draw_text(mem, lbl, l, r4 + 11, r, r4 + 41, if act { th.text } else { th.text_2 }, DT_CENTER);
                     push_hit(&mut hits, l, 485, r, 515, Action::SetGameDelay(d));
                 }
 
@@ -1765,7 +1847,7 @@ unsafe fn paint(hwnd: HWND) {
                 SelectObject(mem, f_small);
                 draw_text(
                     mem,
-                    "Tóm tắt cách dùng các tính năng chính của vnkey-rs v0.8.0",
+                    &format!("Tóm tắt cách dùng các tính năng chính của vnkey-rs {APP_VERSION}"),
                     34,
                     278,
                     main_r - 20,
@@ -1822,7 +1904,7 @@ unsafe fn paint(hwnd: HWND) {
                 SelectObject(mem, f_small);
                 draw_text(
                     mem,
-                    "Phiên bản v0.10.0  ·  Bộ gõ tiếng Việt gọn nhẹ viết bằng Rust cho Windows",
+                    &format!("Phiên bản {APP_VERSION}  ·  Bộ gõ tiếng Việt gọn nhẹ viết bằng Rust cho Windows"),
                     110,
                     288 + y_off,
                     main_r - 30,
@@ -1895,8 +1977,9 @@ unsafe fn paint(hwnd: HWND) {
             ThemeMode::Light => "Thủ công: Sáng",
             ThemeMode::Dark => "Thủ công: Tối",
         };
+        let engine_label = format!("vnkey-rs {APP_VERSION} (Rust)");
         let specs = [
-            ("\u{E950}", "Engine", "vnkey-rs v0.10.0 (Rust)", th.cyan),
+            ("\u{E950}", "Engine", engine_label.as_str(), th.cyan),
             ("\u{E790}", "Giao diện", theme_label, th.accent),
             ("\u{E8D2}", "Phông chữ", "Segoe UI Variable", th.indigo),
             ("\u{E71D}", "App active", exe_disp, th.amber),
@@ -1933,7 +2016,7 @@ unsafe fn paint(hwnd: HWND) {
         draw_text(
             mem,
             &format!(
-                "v0.10.0   ·   Uptime {}   ·   {} phím   ·   {} dấu   ·   Đồng bộ màu Windows",
+                "{APP_VERSION}   ·   Uptime {}   ·   {} phím   ·   {} dấu   ·   Đồng bộ màu Windows",
                 format_uptime(snap.uptime_secs),
                 snap.keys_typed,
                 snap.transforms
