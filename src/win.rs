@@ -1144,9 +1144,15 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
                     st.engine.reset();
                     return None;
                 }
-                let edit = st.engine.process_boundary(&st.cfg)?;
+                let is_game = st.current_mode == AppMode::Game;
+                let edit = st.engine.process_boundary_ex(&st.cfg, is_game);
+                if vk == VK_RETURN as u32 {
+                    // Sau Enter sang dòng mới: không Backspace ngược về từ của dòng cũ
+                    st.engine.reset();
+                }
+                let edit = edit?;
                 st.macros_used += 1;
-                Some((edit, st.current_mode == AppMode::Game, st.cfg.game_delay_ms))
+                Some((edit, is_game, st.cfg.game_delay_ms))
             });
             if let Some((edit, is_game, delay)) = edit_ctx {
                 send_edit(&edit, is_game, delay);
@@ -1180,17 +1186,17 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
                 st.engine.reset();
                 return None;
             }
-            let allow_standalone_w =
-                st.cfg.standalone_w && st.current_mode != AppMode::Game;
+            let is_game = st.current_mode == AppMode::Game;
+            let allow_standalone_w = st.cfg.standalone_w && !is_game;
             let edit = if ch.is_alphanumeric()
                 || matches!(ch, '^' | '(' | '+' | '\'' | '`' | '?' | '~' | '.')
             {
                 st.engine.process_char_ex(ch, &st.cfg, allow_standalone_w)
             } else {
-                st.engine.process_boundary(&st.cfg)
+                st.engine.process_boundary_ex(&st.cfg, is_game)
             }?;
             st.transforms += 1;
-            Some((edit, st.current_mode == AppMode::Game, st.cfg.game_delay_ms))
+            Some((edit, is_game, st.cfg.game_delay_ms))
         });
 
         if let Some((edit, is_game, delay)) = result {

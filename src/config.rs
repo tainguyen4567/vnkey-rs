@@ -70,8 +70,10 @@ pub struct Config {
     pub english_apps: Vec<String>,
     /// Danh sách game tự bật chế độ Game (gửi Unicode chậm, tách từng phím)
     pub game_apps: Vec<String>,
-    /// Bảng gõ tắt (key -> replacement)
+    /// Bảng gõ tắt thông thường (dùng ngoài game)
     pub macros: BTreeMap<String, String>,
+    /// Bảng gõ tắt riêng cho Game Mode (ưu tiên trước `macros`, vd: gg -> good game)
+    pub game_macros: BTreeMap<String, String>,
 }
 
 impl Default for Config {
@@ -79,6 +81,10 @@ impl Default for Config {
         let mut macros = BTreeMap::new();
         for (k, v) in Self::default_macros() {
             macros.insert(k.to_string(), v.to_string());
+        }
+        let mut game_macros = BTreeMap::new();
+        for (k, v) in Self::default_game_macros() {
+            game_macros.insert(k.to_string(), v.to_string());
         }
 
         Self {
@@ -143,6 +149,7 @@ impl Default for Config {
                 "audition.exe".to_string(),
             ],
             macros,
+            game_macros,
         }
     }
 }
@@ -184,14 +191,28 @@ impl Config {
             ("gd", "gia đình"),
             ("ae", "anh em"),
             ("ty", "cảm ơn"),
+            ("ggl", "Google"),
+        ]
+    }
+
+    pub fn default_game_macros() -> &'static [(&'static str, &'static str)] {
+        &[
             ("gg", "good game"),
             ("gl", "chúc may mắn"),
+            ("glhf", "chúc may mắn vui vẻ"),
+            ("wp", "chơi hay lắm"),
+            ("nt", "cố gắng tốt"),
         ]
     }
 
     pub fn merge_default_macros(&mut self) {
         for (k, v) in Self::default_macros() {
             self.macros
+                .entry(k.to_string())
+                .or_insert_with(|| v.to_string());
+        }
+        for (k, v) in Self::default_game_macros() {
+            self.game_macros
                 .entry(k.to_string())
                 .or_insert_with(|| v.to_string());
         }
@@ -219,7 +240,7 @@ impl Config {
     }
 
     pub fn save(&self) -> std::io::Result<()> {
-        let header = "# Cấu hình vnkey-rs v0.12.0\n\
+        let header = "# Cấu hình vnkey-rs v0.13.0\n\
                       # input_method: \"telex\" | \"simple_telex\" | \"vni\" | \"viqr\"\n\
                       # hotkey: \"alt_z\" | \"ctrl_shift\" | \"caps_lock\"\n\
                       # modern_tone: true (oà, uý) | false (òa, úy)\n\

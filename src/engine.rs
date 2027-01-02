@@ -182,14 +182,27 @@ impl Engine {
     }
 
     /// Xử lý phím kết thúc từ (space, enter, tab, dấu câu...) và mở rộng gõ tắt nếu khớp.
+    #[cfg(test)]
     pub fn process_boundary(&mut self, cfg: &Config) -> Option<Edit> {
+        self.process_boundary_ex(cfg, false)
+    }
+
+    pub fn process_boundary_ex(&mut self, cfg: &Config, is_game: bool) -> Option<Edit> {
         let mut committed = self.buffer.clone();
         let result = if cfg.macro_enabled && !self.buffer.is_empty() {
             let word: String = self.buffer.iter().collect();
-            let lookup = cfg
-                .macros
-                .get(&word)
-                .or_else(|| cfg.macros.get(&word.to_lowercase()));
+            let lower = word.to_lowercase();
+            let lookup = if is_game {
+                cfg.game_macros
+                    .get(&word)
+                    .or_else(|| cfg.game_macros.get(&lower))
+                    .or_else(|| cfg.macros.get(&word))
+                    .or_else(|| cfg.macros.get(&lower))
+            } else {
+                cfg.macros
+                    .get(&word)
+                    .or_else(|| cfg.macros.get(&lower))
+            };
             lookup.map(|replacement| {
                 committed = replacement.chars().collect();
                 Edit {
@@ -872,6 +885,29 @@ mod tests {
         let edit = engine.process_boundary(&cfg).unwrap();
         assert_eq!(edit.backspaces, 2);
         assert_eq!(edit.text, "Việt Nam");
+    }
+
+    #[test]
+    fn context_aware_game_macros() {
+        let cfg = Config::default();
+        let mut engine = Engine::new();
+
+        // Ngoài game: "gg" không bị biến thành "good game"; "ggl" -> "Google"
+        engine.process_char('g', &cfg);
+        engine.process_char('g', &cfg);
+        assert!(engine.process_boundary_ex(&cfg, false).is_none());
+
+        for ch in "ggl".chars() {
+            engine.process_char(ch, &cfg);
+        }
+        let g = engine.process_boundary_ex(&cfg, false).unwrap();
+        assert_eq!(g.text, "Google");
+
+        // Trong game: "gg" -> "good game"
+        engine.process_char('g', &cfg);
+        engine.process_char('g', &cfg);
+        let gm = engine.process_boundary_ex(&cfg, true).unwrap();
+        assert_eq!(gm.text, "good game");
     }
 
     #[test]
