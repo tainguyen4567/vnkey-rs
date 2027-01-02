@@ -141,6 +141,8 @@ fn index_to_tone(t: usize) -> Tone {
 pub struct Engine {
     /// Chuỗi hiện đang hiển thị trên màn hình cho từ hiện tại
     buffer: Vec<char>,
+    /// Lịch sử các từ vừa gõ (tối đa 16 từ) để có thể Backspace về sửa/thêm dấu không cần xóa cả từ
+    history: Vec<Vec<char>>,
     /// Ngăn undo cho các thao tác biến đổi gần nhất trong cùng 1 từ
     last_undo_key: Option<(char, Vec<char>)>,
     /// Đã hủy biến đổi trong từ này (khi người dùng lặp phím để giữ nguyên tiếng Anh)
@@ -154,35 +156,58 @@ impl Engine {
 
     pub fn reset(&mut self) {
         self.buffer.clear();
+        self.history.clear();
+        self.last_undo_key = None;
+        self.raw_mode = false;
+    }
+
+    fn clear_word(&mut self) {
+        self.buffer.clear();
         self.last_undo_key = None;
         self.raw_mode = false;
     }
 
     pub fn backspace(&mut self) {
-        self.buffer.pop();
         self.last_undo_key = None;
-        if self.buffer.is_empty() {
+        if !self.buffer.is_empty() {
+            self.buffer.pop();
+            if self.buffer.is_empty() {
+                self.raw_mode = false;
+            }
+        } else if let Some(prev) = self.history.pop() {
+            // Backspace vừa xóa ký tự phân cách (Space/dấu câu) -> khôi phục từ liền trước để thêm/sửa dấu
+            self.buffer = prev;
             self.raw_mode = false;
         }
     }
 
     /// Xử lý phím kết thúc từ (space, enter, tab, dấu câu...) và mở rộng gõ tắt nếu khớp.
     pub fn process_boundary(&mut self, cfg: &Config) -> Option<Edit> {
+        let mut committed = self.buffer.clone();
         let result = if cfg.macro_enabled && !self.buffer.is_empty() {
             let word: String = self.buffer.iter().collect();
             let lookup = cfg
                 .macros
                 .get(&word)
                 .or_else(|| cfg.macros.get(&word.to_lowercase()));
-            lookup.map(|replacement| Edit {
-                backspaces: self.buffer.len(),
-                text: replacement.clone(),
-                consume_key: false,
+            lookup.map(|replacement| {
+                committed = replacement.chars().collect();
+                Edit {
+                    backspaces: self.buffer.len(),
+                    text: replacement.clone(),
+                    consume_key: false,
+                }
             })
         } else {
             None
         };
-        self.reset();
+        if !committed.is_empty() {
+            if self.history.len() >= 16 {
+                self.history.remove(0);
+            }
+            self.history.push(committed);
+        }
+        self.clear_word();
         result
     }
 
@@ -847,5 +872,35 @@ mod tests {
         let edit = engine.process_boundary(&cfg).unwrap();
         assert_eq!(edit.backspaces, 2);
         assert_eq!(edit.text, "Việt Nam");
+    }
+
+    #[test]
+    fn backspace_restores_previous_word_for_tone() {
+        let cfg = Config::default();
+        let mut engine = Engine::new();
+        // Gõ "tieeng" ("tiêng") + Space -> quên dấu -> Backspace về cuối "tiêng" -> gõ "s" -> "tiếng"
+        let mut out: Vec<char> = Vec::new();
+        for ch in "tieeng".chars() {
+            if let Some(e) = engine.process_char(ch, &cfg) {
+                for _ in 0..e.backspaces {
+                    out.pop();
+                }
+                out.extend(e.text.chars());
+            } else {
+                out.push(ch);
+            }
+        }
+        engine.process_boundary(&cfg);
+        out.push(' ');
+        // Xóa dấu cách -> khôi phục buffer "tiêng"
+        engine.backspace();
+        out.pop();
+        let edit = engine.process_char('s', &cfg).expect("must add tone after backspace");
+        for _ in 0..edit.backspaces {
+            out.pop();
+        }
+        out.extend(edit.text.chars());
+        let final_str: String = out.into_iter().collect();
+        assert_eq!(final_str, "tiếng");
     }
 }

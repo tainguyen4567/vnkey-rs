@@ -32,7 +32,7 @@ const ANIM_TIMER_ID: usize = 1;
 
 const WIN_W: i32 = 1120;
 const WIN_H: i32 = 712;
-const APP_VERSION: &str = "v0.12.1";
+const APP_VERSION: &str = "v0.12.2";
 
 const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
     (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
