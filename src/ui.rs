@@ -32,7 +32,7 @@ const ANIM_TIMER_ID: usize = 1;
 
 const WIN_W: i32 = 1120;
 const WIN_H: i32 = 712;
-const APP_VERSION: &str = "v0.13.0";
+const APP_VERSION: &str = "v0.14.0";
 
 const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
     (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
@@ -257,6 +257,42 @@ impl AnimState {
     }
 }
 
+struct FontCache {
+    f_logo: *mut core::ffi::c_void,
+    f_title: *mut core::ffi::c_void,
+    f_kpi: *mut core::ffi::c_void,
+    f_tab: *mut core::ffi::c_void,
+    f_label: *mut core::ffi::c_void,
+    f_small: *mut core::ffi::c_void,
+    f_btn: *mut core::ffi::c_void,
+    f_icon: *mut core::ffi::c_void,
+}
+
+impl FontCache {
+    unsafe fn get() -> Self {
+        unsafe {
+            Self {
+                f_logo: make_font(22, FW_BOLD),
+                f_title: make_font(22, FW_BOLD),
+                f_kpi: make_font(32, FW_BOLD),
+                f_tab: make_font(15, FW_SEMIBOLD),
+                f_label: make_font(16, FW_SEMIBOLD),
+                f_small: make_font(14, FW_NORMAL),
+                f_btn: make_font(14, FW_SEMIBOLD),
+                f_icon: make_icon_font(16),
+            }
+        }
+    }
+}
+
+struct BackBuffer {
+    dc: HDC,
+    bmp: *mut core::ffi::c_void,
+    bits: *mut u32,
+    w: i32,
+    h: i32,
+}
+
 thread_local! {
     static ON_SNAPSHOT: Cell<Option<SnapshotFn>> = const { Cell::new(None) };
     static ON_ACTION: Cell<Option<ActionFn>> = const { Cell::new(None) };
@@ -270,6 +306,8 @@ thread_local! {
     static APP_ICON: Cell<HICON> = const { Cell::new(null_mut()) };
     static MACRO_KEY_EDIT: Cell<HWND> = const { Cell::new(null_mut()) };
     static MACRO_VAL_EDIT: Cell<HWND> = const { Cell::new(null_mut()) };
+    static FONTS: RefCell<Option<FontCache>> = const { RefCell::new(None) };
+    static BACKBUF: RefCell<Option<BackBuffer>> = const { RefCell::new(None) };
 }
 
 fn to_wide(s: &str) -> Vec<u16> {
@@ -956,37 +994,53 @@ unsafe fn paint(hwnd: HWND) {
         let w = (client.right - client.left).max(1);
         let h = (client.bottom - client.top).max(1);
 
-        // Tạo 32-bit top-down DIBSection để vẽ GDI + SDF anti-aliasing không răng cưa
-        let bmi = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: w,
-                biHeight: -h, // top-down
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB,
-                ..std::mem::zeroed()
-            },
-            bmiColors: [std::mem::zeroed()],
-        };
-        let mut raw_bits: *mut core::ffi::c_void = null_mut();
-        let mem = CreateCompatibleDC(hdc);
-        let bmp = CreateDIBSection(mem, &bmi, DIB_RGB_COLORS, &mut raw_bits, null_mut(), 0);
-        let old_bmp = SelectObject(mem, bmp);
-        let px = raw_bits as *mut u32;
+        // Tái sử dụng backbuffer 32-bit DIBSection để animation 60fps không cấp phát mỗi frame
+        let (mem, px) = BACKBUF.with(|bb| {
+            let mut slot = bb.borrow_mut();
+            let need_new = slot.as_ref().is_none_or(|b| b.w != w || b.h != h);
+            if need_new {
+                if let Some(old) = slot.take() {
+                    DeleteObject(old.bmp);
+                    DeleteDC(old.dc);
+                }
+                let bmi = BITMAPINFO {
+                    bmiHeader: BITMAPINFOHEADER {
+                        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                        biWidth: w,
+                        biHeight: -h, // top-down
+                        biPlanes: 1,
+                        biBitCount: 32,
+                        biCompression: BI_RGB,
+                        ..std::mem::zeroed()
+                    },
+                    bmiColors: [std::mem::zeroed()],
+                };
+                let mut raw_bits: *mut core::ffi::c_void = null_mut();
+                let dc = CreateCompatibleDC(hdc);
+                let bmp = CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, &mut raw_bits, null_mut(), 0);
+                SelectObject(dc, bmp);
+                *slot = Some(BackBuffer {
+                    dc,
+                    bmp,
+                    bits: raw_bits as *mut u32,
+                    w,
+                    h,
+                });
+            }
+            let b = slot.as_ref().unwrap();
+            (b.dc, b.bits)
+        });
 
         let bg = CreateSolidBrush(th.bg);
         FillRect(mem, &client, bg);
         DeleteObject(bg);
 
-        let f_logo = make_font(22, FW_BOLD);
-        let f_title = make_font(22, FW_BOLD);
-        let f_kpi = make_font(32, FW_BOLD);
-        let f_tab = make_font(15, FW_SEMIBOLD);
-        let f_label = make_font(16, FW_SEMIBOLD);
-        let f_small = make_font(14, FW_NORMAL);
-        let f_btn = make_font(14, FW_SEMIBOLD);
-        let f_icon = make_icon_font(16);
+        // Cache 8 HFONT dùng lại giữa các frame (không tạo/xóa mỗi 16ms)
+        let (f_logo, f_title, f_kpi, f_tab, f_label, f_small, f_btn, f_icon) = FONTS.with(|fc| {
+            let mut slot = fc.borrow_mut();
+            let f = slot.get_or_insert_with(|| FontCache::get());
+            (f.f_logo, f.f_title, f.f_kpi, f.f_tab, f.f_label, f.f_small, f.f_btn, f.f_icon)
+        });
 
         // ─── 1. HEADER BAR (y=0..60) ───
         draw_round_box(mem, 0, 0, WIN_W, 60, 0, th.surface, None);
@@ -2068,18 +2122,6 @@ unsafe fn paint(hwnd: HWND) {
         HITS.with(|h| *h.borrow_mut() = hits);
 
         BitBlt(hdc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
-
-        DeleteObject(f_logo);
-        DeleteObject(f_title);
-        DeleteObject(f_kpi);
-        DeleteObject(f_tab);
-        DeleteObject(f_label);
-        DeleteObject(f_small);
-        DeleteObject(f_btn);
-        DeleteObject(f_icon);
-        SelectObject(mem, old_bmp);
-        DeleteObject(bmp);
-        DeleteDC(mem);
         EndPaint(hwnd, &ps);
     }
 }

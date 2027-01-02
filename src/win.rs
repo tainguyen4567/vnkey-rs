@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::ptr::{null, null_mut};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, BOOL, HWND, LPARAM, LRESULT, MAX_PATH, POINT,
     WPARAM,
@@ -95,6 +95,10 @@ struct AppState {
     last_bucket: u64,
     is_light_theme: bool,
     sys_accent: u32,
+    last_cfg_mtime: Option<SystemTime>,
+    last_cfg_check: Instant,
+    cached_running_apps: Vec<String>,
+    last_apps_scan: Instant,
     clipboard_status: Option<String>,
 }
 
@@ -343,6 +347,10 @@ pub fn run(cfg: Config) {
                 last_bucket: 0,
                 is_light_theme,
                 sys_accent,
+                last_cfg_mtime: config_mtime(),
+                last_cfg_check: Instant::now(),
+                cached_running_apps: Vec::new(),
+                last_apps_scan: Instant::now() - Duration::from_secs(10),
                 clipboard_status: None,
             });
         });
@@ -425,11 +433,42 @@ fn list_running_apps() -> Vec<String> {
     apps
 }
 
+fn config_mtime() -> Option<SystemTime> {
+    std::fs::metadata(Config::path()).and_then(|m| m.modified()).ok()
+}
+
+fn maybe_reload_config(st: &mut AppState) -> bool {
+    if st.last_cfg_check.elapsed() < Duration::from_millis(500) {
+        return false;
+    }
+    st.last_cfg_check = Instant::now();
+    let mtime = config_mtime();
+    if mtime.is_some() && mtime != st.last_cfg_mtime {
+        st.last_cfg_mtime = mtime;
+        st.cfg = Config::load_or_create();
+        recompute_mode(st);
+        st.engine.reset();
+        return true;
+    }
+    false
+}
+
 fn snapshot_ui() -> UiSnapshot {
-    let running_apps = list_running_apps();
-    STATE.with(|s| {
-        let borrow = s.borrow();
-        let st = borrow.as_ref().unwrap();
+    let mut need_tray = false;
+    let mut tray_hwnd: HWND = null_mut();
+    let snap = STATE.with(|s| {
+        let mut borrow = s.borrow_mut();
+        let st = borrow.as_mut().unwrap();
+        if maybe_reload_config(st) {
+            need_tray = true;
+            tray_hwnd = st.hwnd;
+        }
+        // Cache danh sách cửa sổ đang chạy trong 1.5s để animation 60fps siêu mượt
+        if st.last_apps_scan.elapsed() >= Duration::from_millis(1500) {
+            st.cached_running_apps = list_running_apps();
+            st.last_apps_scan = Instant::now();
+        }
+        let running_apps = st.cached_running_apps.clone();
         let active_games_running = running_apps
             .iter()
             .filter(|exe| st.cfg.app_mode(exe) == AppMode::Game)
@@ -457,7 +496,13 @@ fn snapshot_ui() -> UiSnapshot {
             active_games_running,
             clipboard_status: st.clipboard_status.clone(),
         }
-    })
+    });
+    if need_tray && !tray_hwnd.is_null() {
+        unsafe {
+            update_tray_icon(tray_hwnd, false);
+        }
+    }
+    snap
 }
 
 fn recompute_mode(st: &mut AppState) {
@@ -707,6 +752,7 @@ fn handle_ui_action(action: UiAction) {
                         _ => {}
                     }
                     let _ = st.cfg.save();
+                    st.last_cfg_mtime = config_mtime();
                     hwnd = st.hwnd;
                     ui_hwnd = st.ui_hwnd;
                 }
@@ -1167,6 +1213,7 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
         let result = STATE.with(|s| {
             let mut borrow = s.borrow_mut();
             let st = borrow.as_mut()?;
+            let _ = maybe_reload_config(st);
             st.keys_typed += 1;
             let bucket = st.started_at.elapsed().as_secs() / 3;
             if bucket > st.last_bucket {
