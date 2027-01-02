@@ -24,6 +24,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_TABSTOP,
 };
 
+pub const UI_CLASS_NAME: &str = "VnKeyRsArgusV8";
 const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
 const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
 const DWMWCP_ROUND: u32 = 2;
@@ -31,7 +32,7 @@ const ANIM_TIMER_ID: usize = 1;
 
 const WIN_W: i32 = 1120;
 const WIN_H: i32 = 712;
-const APP_VERSION: &str = "v0.12.0";
+const APP_VERSION: &str = "v0.12.1";
 
 const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
     (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
@@ -179,7 +180,6 @@ pub enum Action {
     ToggleMacro,
     ToggleStartup,
     ToggleRunAsAdmin,
-    RelaunchAdmin,
     OpenUrl(String),
     AddMacro(String, String),
     RemoveMacro(String),
@@ -477,7 +477,7 @@ pub unsafe fn create_window(on_snapshot: SnapshotFn, on_action: ActionFn) -> HWN
         let hinstance = GetModuleHandleW(null());
         let app_icon = LoadIconW(hinstance, 1usize as *const u16);
         APP_ICON.set(app_icon);
-        let class_name = to_wide("VnKeyRsArgusV8");
+        let class_name = to_wide(UI_CLASS_NAME);
         let wc = WNDCLASSW {
             lpfnWndProc: Some(ui_wnd_proc),
             hInstance: hinstance,

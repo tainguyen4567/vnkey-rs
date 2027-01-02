@@ -44,15 +44,15 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CallNextHookEx, CreateIconIndirect, CreatePopupMenu, CreateWindowExW,
-    DefWindowProcW, DestroyIcon, DestroyMenu, DispatchMessageW, EnumWindows, GetCursorPos,
-    GetForegroundWindow, GetMessageW, GetWindowTextLengthW, GetWindowThreadProcessId,
-    IsWindowVisible, LoadCursorW, LoadIconW, PostQuitMessage, RegisterClassW,
-    SetForegroundWindow, SetWindowsHookExW, ShowWindow, TrackPopupMenu, TranslateMessage,
-    UnhookWindowsHookEx, HC_ACTION, HICON, ICONINFO, IDC_ARROW, KBDLLHOOKSTRUCT, MF_CHECKED,
-    MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, SW_HIDE, SW_SHOWNORMAL, TPM_BOTTOMALIGN,
-    TPM_LEFTALIGN, TPM_RIGHTBUTTON, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP, WM_COMMAND, WM_DESTROY,
-    WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP,
-    WM_SYSKEYDOWN, WNDCLASSW,
+    DefWindowProcW, DestroyIcon, DestroyMenu, DispatchMessageW, EnumWindows, FindWindowW,
+    GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowTextLengthW, GetWindowThreadProcessId,
+    IsWindowVisible, LoadCursorW, LoadIconW, PostQuitMessage, RegisterClassW, SetForegroundWindow,
+    SetWindowsHookExW, ShowWindow, TrackPopupMenu, TranslateMessage, UnhookWindowsHookEx,
+    HC_ACTION, HICON, ICONINFO, IDC_ARROW, KBDLLHOOKSTRUCT, MF_CHECKED, MF_SEPARATOR, MF_STRING,
+    MF_UNCHECKED, MSG, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL, TPM_BOTTOMALIGN, TPM_LEFTALIGN,
+    TPM_RIGHTBUTTON, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP, WM_COMMAND, WM_DESTROY, WM_KEYDOWN,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN,
+    WNDCLASSW,
 };
 
 const SELF_TAG: usize = 0x564E_4B59; // "VNKY"
@@ -259,6 +259,14 @@ pub fn run(cfg: Config) {
             return;
         }
         if GetLastError() == ERROR_ALREADY_EXISTS {
+            // Đánh thức và đưa cửa sổ đang ẩn ở khay hệ thống lên phía trước
+            let cls = to_wide(ui::UI_CLASS_NAME);
+            let existing = FindWindowW(cls.as_ptr(), null());
+            if !existing.is_null() {
+                ShowWindow(existing, SW_RESTORE);
+                ShowWindow(existing, SW_SHOW);
+                SetForegroundWindow(existing);
+            }
             CloseHandle(mutex);
             return;
         }
@@ -544,14 +552,6 @@ fn handle_ui_action(action: UiAction) {
             }
             unsafe {
                 ui::refresh(ui_hwnd);
-            }
-            return;
-        }
-        UiAction::RelaunchAdmin => {
-            unsafe {
-                if relaunch_as_admin(Some("--elevated-try")) {
-                    PostQuitMessage(0);
-                }
             }
             return;
         }
