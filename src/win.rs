@@ -95,6 +95,7 @@ struct AppState {
     last_bucket: u64,
     is_light_theme: bool,
     sys_accent: u32,
+    exe_size_kb: u64,
     last_cfg_mtime: Option<SystemTime>,
     last_cfg_check: Instant,
     cached_running_apps: Vec<String>,
@@ -325,6 +326,11 @@ pub fn run(cfg: Config) {
         let enabled = cfg.enabled;
         let is_light_theme = read_system_light_theme();
         let sys_accent = read_system_accent_bgr();
+        let exe_size_kb = std::env::current_exe()
+            .ok()
+            .and_then(|p| std::fs::metadata(p).ok())
+            .map(|m| (m.len() + 1023) / 1024)
+            .unwrap_or(0);
         STATE.with(|s| {
             *s.borrow_mut() = Some(AppState {
                 cfg,
@@ -347,6 +353,7 @@ pub fn run(cfg: Config) {
                 last_bucket: 0,
                 is_light_theme,
                 sys_accent,
+                exe_size_kb,
                 last_cfg_mtime: config_mtime(),
                 last_cfg_check: Instant::now(),
                 cached_running_apps: Vec::new(),
@@ -492,6 +499,7 @@ fn snapshot_ui() -> UiSnapshot {
             activity: st.activity,
             is_light_theme,
             sys_accent: st.sys_accent,
+            exe_size_kb: st.exe_size_kb,
             running_apps,
             active_games_running,
             clipboard_status: st.clipboard_status.clone(),
@@ -625,6 +633,7 @@ fn handle_ui_action(action: UiAction) {
             });
             if !ui_hwnd.is_null() {
                 unsafe {
+                    ui::release_backbuffer(ui_hwnd);
                     ShowWindow(ui_hwnd, SW_HIDE);
                 }
             }
